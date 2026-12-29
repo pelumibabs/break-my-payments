@@ -51,11 +51,40 @@ export function toText(run) {
   return lines.join('\n');
 }
 
-export function toMarkdown(run) {
+// ---- before and after a fix
+const wrongLine = (run, base) => {
+  const rows = totals(run), bugs = by(run, 'bug').length;
+  const currencies = Object.keys(rows).length ? Object.keys(rows) : [base.price.currency];
+  return `${currencies.map((c) => format(rows[c]?.wrong ?? 0, c, run.provider)).join(' and ')} wrong, ${count(bugs, 'bug')}.`;
+};
+const amounts = (attack, run) => Object.entries(totals({ attacks: [attack] })).map(([c, row]) => format(row.wrong, c, run.provider)).join(' and ') || 'no money measured';
+
+function changes(before, after) {
+  return [...new Set([...before.attacks, ...after.attacks].map((a) => a.id))].sort().map((id) => {
+    const was = before.attacks.find((a) => a.id === id), now = after.attacks.find((a) => a.id === id);
+    const hadBug = was?.status === 'bug';
+    const from = hadBug ? amounts(was, before) : was?.status === 'ok' ? 'nothing wrong' : 'not tested';
+    let to;
+    if (!now) to = hadBug ? 'not proven: it was not run again' : 'not run again';
+    else if (now.status === 'not tested') to = hadBug ? `not proven: ${now.reason}` : `not tested: ${now.reason}`;
+    else if (now.status === 'bug') to = `${hadBug ? 'still' : 'NEW'} ${amounts(now, after)}`;
+    else to = hadBug ? 'fixed' : 'nothing wrong';
+    return { id, name: (now ?? was).name, from, to };
+  });
+}
+export function compareText(before, after) {
+  return ['', `Before the fix: ${wrongLine(before, before)}`, `After the fix:  ${wrongLine(after, before)}`,
+    ...changes(before, after).map((c) => `  ${c.id}  ${c.from}  ->  ${c.to}`)].join('\n');
+}
+const compareMarkdown = (before, after) => ['## Before and after', `Before the fix: ${wrongLine(before, before)} After the fix: ${wrongLine(after, before)}`,
+  ['| # | Attack | Before | After |', '|--:|---|---|---|', ...changes(before, after).map((c) => `| ${c.id} | ${c.name} | ${c.from} | ${c.to} |`)].join('\n')];
+
+export function toMarkdown(run, before) {
   const out = [`# Payment report: ${run.name}`, `**${headline(run)}**`];
   if (Object.keys(totals(run)).length) {
     out.push(['| | Amount |', '|---|---|', `| Customers overcharged | ${list(run, 'overcharged') || 'nothing'} |`, `| Business lost | ${list(run, 'lost') || 'nothing'} |`].join('\n'));
   }
+  if (before) out.push(...compareMarkdown(before, run));
   out.push('This was measured with fake money in one run on this machine. It is not an estimate of what happens in production.');
   if (run.originalChanged) out.push('**Warning: your own database file changed while this ran.** The app was given a copy, so check whether something else was using it.');
 

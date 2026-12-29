@@ -1,6 +1,6 @@
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,40 +43,43 @@ test('a bug with no money is still a bug', () => {
   assert.equal(headline(run(bug(4))), 'No money was measured going wrong in this run, but 1 bug was found.');
 });
 
-function demo(t, ...args) {
+async function demo(t, args, env = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'report-'));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  const out = spawnSync(process.execPath, [path.join(root, 'demo/run.mjs'), ...args], { cwd, encoding: 'utf8' });
+  const child = spawn(process.execPath, [path.join(root, 'demo/run.mjs'), ...args], { cwd, env: { ...process.env, ...env } });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  const status = await new Promise((resolve) => child.on('close', resolve));
   const file = path.join(cwd, 'payment-report.md');
-  return { ...out, report: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null };
+  return { status, stdout, stderr, files: fs.readdirSync(cwd), report: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null };
 }
-// By hand: overcharged 50.00 + 50.00 = 100.00.
-// Lost 100.00 + 50.00 + 50.00 + 20.00 + 49.00 + 50.00 + 0.01 = 319.01. Together 419.01.
-test('leaky-shop: one command gives the hand-worked total and exact lines', { concurrency: true }, (t) => {
-  const { status, stdout, report } = demo(t, 'leaky-shop');
-  assert.equal(status, 1, stdout);
-  assert.match(stdout, /Your checkout got 419\.01 USD wrong in this run\. 8 bugs found\./);
-  assert.match(report, /Customers overcharged \| 100\.00 USD/);
-  assert.match(report, /Business lost \| 319\.01 USD/);
-  const places = [...report.matchAll(/\*\*Where:\*\* `(\S+):(\d+)`\n\n```\n(.*)\n```/g)];
-  assert.equal(places.length, 8);
-  for (const [, file, line, text] of places) {
-    assert.equal(fs.readFileSync(path.join(root, 'demo/leaky-shop', file), 'utf8').split('\n')[line - 1].trim(), text);
-  }
-  assert.equal(report.match(/\*\*Fix:\*\*/g).length, 8);
-});
-test('safe-shop: one command reports nothing wrong', (t) => {
-  const { status, stdout } = demo(t, 'safe-shop');
-  assert.equal(status, 0, stdout);
-  assert.match(stdout, /No money went wrong in this run\. 0 bugs found\. All 8 attacks ran\./);
-});
-test('a refusal exits with its own code and writes no report', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refuse-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const out = spawnSync(process.execPath, [path.join(root, 'demo/run.mjs'), 'safe-shop'], { cwd: dir, encoding: 'utf8',
-    env: { ...process.env, STRIPE_SECRET_KEY: ['sk', 'live', 'abcdefgh1234'].join('_') } });
-  assert.equal(out.status, 3);
-  assert.match(out.stderr, /Refused: live payment keys found/);
-  assert.doesNotMatch(out.stderr + out.stdout, /abcdefgh1234/);
-  assert.deepEqual(fs.readdirSync(dir), []);
+describe('the one command', { concurrency: 3 }, () => {
+  // By hand: overcharged 50.00 + 50.00 = 100.00.
+  // Lost 100.00 + 50.00 + 50.00 + 20.00 + 49.00 + 50.00 + 0.01 = 319.01. Together 419.01.
+  test('leaky-shop gives the hand-worked total and exact lines', async (t) => {
+    const { status, stdout, report } = await demo(t, ['leaky-shop']);
+    assert.equal(status, 1, stdout);
+    assert.match(stdout, /Your checkout got 419\.01 USD wrong in this run\. 8 bugs found\./);
+    assert.match(report, /Customers overcharged \| 100\.00 USD/);
+    assert.match(report, /Business lost \| 319\.01 USD/);
+    const places = [...report.matchAll(/\*\*Where:\*\* `(\S+):(\d+)`\n\n```\n(.*)\n```/g)];
+    assert.equal(places.length, 8);
+    for (const [, file, line, text] of places) {
+      assert.equal(fs.readFileSync(path.join(root, 'demo/leaky-shop', file), 'utf8').split('\n')[line - 1].trim(), text);
+    }
+    assert.equal(report.match(/\*\*Fix:\*\*/g).length, 8);
+  });
+  test('safe-shop reports nothing wrong', async (t) => {
+    const { status, stdout } = await demo(t, ['safe-shop']);
+    assert.equal(status, 0, stdout);
+    assert.match(stdout, /No money went wrong in this run\. 0 bugs found\. All 8 attacks ran\./);
+  });
+  test('a refusal exits with its own code and writes no report', async (t) => {
+    const out = await demo(t, ['safe-shop'], { STRIPE_SECRET_KEY: ['sk', 'live', 'abcdefgh1234'].join('_') });
+    assert.equal(out.status, 3);
+    assert.match(out.stderr, /Refused: live payment keys found/);
+    assert.doesNotMatch(out.stderr + out.stdout, /abcdefgh1234/);
+    assert.deepEqual(out.files, []);
+  });
 });
