@@ -1,0 +1,71 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    defaults:
+      run:
+        shell: bash # also stops at the first failing command, and in the middle of a pipe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      # Ubuntu stops ordinary programs from setting up a network of their own. That limit stays
+      # on. First check that the tool refuses and says why. Then allow one program, unshare, the
+      # way the Ubuntu 24.04 release notes describe. This machine is thrown away afterwards.
+      - name: Ubuntu's limit is explained, then lifted for unshare only
+        if: runner.os == 'Linux'
+        run: |
+          limit=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ "$(cat $limit 2>/dev/null)" != 1 ]; then echo "This machine does not have the limit."; exit 0; fi
+          code=0; node demo/run.mjs safe-shop 2> refusal.txt || code=$?
+          cat refusal.txt
+          [ "$code" = 3 ]
+          grep -q AppArmor refusal.txt
+          sudo tee /etc/apparmor.d/unshare > /dev/null <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          /usr/bin/unshare flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          sudo apparmor_parser -r /etc/apparmor.d/unshare
+          [ "$(cat $limit)" = 1 ]
+
+      - name: Start Postgres
+        if: runner.os == 'Linux'
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -qc "CREATE ROLE tester LOGIN CREATEDB PASSWORD 'only-for-this-run'"
+          echo "BMP_TEST_POSTGRES=postgres://tester:only-for-this-run@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
+
+      - name: Tests
+        run: node --test
+
+      - name: Both demo shops, on Stripe and Paystack
+        run: |
+          for provider in stripe paystack; do
+            code=0; node demo/run.mjs leaky-shop --provider $provider | tee leaky.txt || code=$?
+            [ "$code" = 1 ]
+            grep -qF 'Your checkout got 419.02 USD wrong in this run. 8 bugs found.' leaky.txt
+            node demo/run.mjs safe-shop --provider $provider | tee safe.txt
+            grep -qF '0 bugs found. All 8 attacks ran.' safe.txt
+          done
