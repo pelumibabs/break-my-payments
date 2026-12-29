@@ -11,3 +11,5 @@
 **Fix.** Write the refund down first, as pending, with a unique index on the thing being refunded. Then call the provider with a key made from it: `Idempotency-Key` for Stripe, `reference` for Paystack. Refuse if the total would pass what was paid.
 
 **Read the result with care.** Stripe and Paystack both refuse to return more than was paid. If the app only makes full refunds, the provider may be all that saves it. The report says so when that happens.
+
+**Refunds nobody asks for.** Some apps refund by themselves when a payment arrives too late. The same payment webhook, delivered twice at once, is then the double request. Map it with `"refund": { "webhook": "paid" }`.

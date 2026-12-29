@@ -14,6 +14,8 @@ export function loadMap(file, { provider } = {}) {
   need(map.database?.type, 'database.type: must be "json", "sqlite" or "postgres"');
   need(Number.isInteger(map.price?.amount) && map.price?.currency, 'price: needs a whole number amount in the smallest unit, and a currency');
   need(map.flow?.pay?.method && map.flow?.pay?.path, 'flow.pay: needs the request that pays');
+  need(!map.rounding || Number.isInteger(map.rounding.amount), 'rounding: needs a whole number amount in the smallest unit');
+  if (map.confine) { map.confine = path.resolve(path.dirname(file), map.confine); need(fs.existsSync(map.confine), `confine: ${map.confine} does not exist`); }
   if (problems.length) throw new Error(`The map has problems:\n  ${problems.join('\n  ')}`);
 
   map.name ??= path.basename(map.dir);

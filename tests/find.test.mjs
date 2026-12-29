@@ -18,8 +18,8 @@ test('finds the payment code in a JavaScript shop', () => {
 });
 test('finds the payment code in a Python shop', () => {
   const found = findPaymentCode(path.join(root, 'tests/fixtures/python-shop'));
-  for (const kind of ['charge', 'webhook', 'signature', 'setting']) assert.ok(files(found, kind).includes('app.py'), kind);
-  assert.equal(found.refund, undefined);
+  for (const kind of ['charge', 'webhook', 'signature', 'setting', 'refund']) assert.ok(files(found, kind).includes('app.py'), kind);
+  assert.equal(found.split, undefined);
 });
 test('skips installed packages and never shows a key', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'find-'));

@@ -22,6 +22,10 @@ The map tells the runner how to buy something in this app and where the app writ
     "pay": { "method": "POST", "path": "/orders/{{orderId}}/pay", "json": { "card": "pm_card_visa" } },
     "refund": { "method": "POST", "path": "/orders/{{orderId}}/refund", "json": {} }
   },
+  "rounding": {
+    "amount": 1999,
+    "order": [{ "method": "POST", "path": "/orders", "json": { "book": 7 }, "save": { "orderId": { "json": "id" } } }]
+  },
   "webhook": { "path": "/webhooks/stripe" },
   "read": {
     "state": "SELECT status FROM orders WHERE id = {{orderId}}",
@@ -57,11 +61,21 @@ What one purchase through `flow` costs, in the smallest unit. Work it out from t
 - `order`: requests that make the order. Leave it out if one request orders and pays.
 - `pay`: the one request that takes the money.
 - `hosted`: set to `true` if `pay` only opens Stripe Checkout or a Paystack page. The runner then plays the customer who pays there. Attacks 1 and 2 are not tested for such apps.
-- `refundSetup`, `refund`: the same for refunds. A refund of part of an order shows more than a full one, because providers refuse to refund more than was paid.
+- `refundSetup`, `refund`: the same for refunds. A refund of part of an order shows more than a full one, because providers refuse to refund more than was paid. If the app refunds by itself when a payment arrives for an order it can no longer fill, use `"refund": { "webhook": "paid" }` and let `refundSetup` make the order unfillable, for example by taking the product off sale. Look for this before you say an app has no refunds.
 
 Each request takes `method`, `path`, `headers`, and `json` or `form`. Cookies are kept. Send what the real page sends: if it sends an amount, include it, so attack 7 can change it.
 
 `save` keeps a value for later: `{ "json": "data.id" }`, `{ "regex": "name=csrf value=(\\w+)" }`, `{ "header": "location", "regex": "/orders/(\\d+)" }` or `{ "db": <query> }`. Always save `orderId`.
+
+## rounding
+
+A second purchase for attack 8, of something priced so that a careless conversion loses a cent. `amount` is the right price in the smallest unit. 1999 is a good choice: 19.99 * 100 is 1998.99... on a computer. 5000 proves nothing, and the runner says so. `setup`, `order` and `pay` replace the ones in `flow`; leave out what stays the same. If the page sends back the total the server gave it, save that total and send it here too.
+
+If the app has nothing at such a price, add a product to the database copy with `app.setup`, or say why in `notFound["8b"]`.
+
+## confine
+
+For code the user did not write. A folder: the app can then open only that folder, the run's temporary copies and the running copy of Node. The database `source` and everything the app needs, such as a Python virtual environment, must be inside it. Give the app a `HOME` inside it as well. macOS only.
 
 ## webhook
 
@@ -80,4 +94,4 @@ Leave out what the app does not have and explain it in `notFound`. Background jo
 
 ## code
 
-For each attack, the line a fix would change: a `file` and a piece of the line to `find`. The runner looks up the line number, so it can only point to code that exists. Add `"fix"` to replace the standard advice with something specific to this app.
+For each attack, the line a fix would change: a `file` and a piece of the line to `find`. The runner looks up the line number, so it can only point to code that exists. Use `"8"` for the split and `"8b"` for the price rounding. Add `"fix"` to replace the standard advice with something specific to this app.

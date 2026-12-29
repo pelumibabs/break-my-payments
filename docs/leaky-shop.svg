@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 464" width="800" height="464" role="img" aria-label="Your checkout got 419.01 USD wrong in this run. 8 bugs found." font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
-<rect width="800" height="464" rx="10" fill="#0d1117"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 492" width="800" height="492" role="img" aria-label="Your checkout got 419.02 USD wrong in this run. 8 bugs found." font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<rect width="800" height="492" rx="10" fill="#0d1117"/>
 <text x="32" y="44" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">$ node demo/run.mjs leaky-shop</text>
-<text x="32" y="92" fill="#ff7b72" font-size="21" font-weight="700" text-anchor="start">Your checkout got 419.01 USD wrong in this run.</text>
+<text x="32" y="92" fill="#ff7b72" font-size="21" font-weight="700" text-anchor="start">Your checkout got 419.02 USD wrong in this run.</text>
 <text x="32" y="120" fill="#c9d1d9" font-size="16" font-weight="400" text-anchor="start">8 bugs found.</text>
 <text x="32" y="164" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">1</text>
 <text x="60" y="164" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Two clicks on Pay</text>
@@ -39,13 +39,15 @@
 <text x="604" y="332" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">99.00 USD</text>
 <text x="624" y="332" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">lost</text>
 <text x="32" y="360" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">8</text>
-<text x="60" y="360" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Uneven split</text>
-<text x="330" y="360" fill="#79c0ff" font-size="15" font-weight="400" text-anchor="start">server.mjs:46</text>
-<text x="604" y="360" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">0.01 USD</text>
+<text x="60" y="360" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Bad rounding</text>
+<text x="330" y="360" fill="#79c0ff" font-size="15" font-weight="400" text-anchor="start">server.mjs:46, 13</text>
+<text x="604" y="360" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">0.02 USD</text>
 <text x="624" y="360" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">lost</text>
 <line x1="32" x2="768" y1="378" y2="378" stroke="#30363d"/>
 <text x="32" y="406" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Customers overcharged</text>
 <text x="604" y="406" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">100.00 USD</text>
 <text x="32" y="434" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Business lost</text>
-<text x="604" y="434" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">319.01 USD</text>
+<text x="604" y="434" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">319.02 USD</text>
+<text x="32" y="462" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Received in another currency, not subtracted</text>
+<text x="604" y="462" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">50.00 NGN</text>
 </svg>

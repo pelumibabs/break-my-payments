@@ -12,7 +12,7 @@ const seconds = () => Math.floor(Date.now() / 1000);
 const wholeAmount = (value) => (/^\d+$/.test(String(value)) && Number(value) > 0 ? Number(value) : null);
 
 export async function startProvider({ holdMs = 750 } = {}) {
-  const charges = [], refunds = [], unknown = [], calls = [];
+  const charges = [], refunds = [], refusedRefunds = [], unknown = [], calls = [];
   const intents = new Map(), sessions = new Map(), transactions = new Map(), objects = new Map(), keys = new Map();
   let dropNext = false, declineNext = false, gate = null;
 
@@ -49,10 +49,10 @@ export async function startProvider({ holdMs = 750 } = {}) {
     livemode: false, payment_method: i.paymentMethod ?? null, next_action: null, last_payment_error: null, description: i.description ?? null });
   const showCharge = (c) => ({ id: c.id, object: 'charge', amount: c.amount, amount_captured: c.amount, amount_refunded: c.refunded, currency: c.currency,
     captured: true, paid: true, refunded: c.refunded >= c.amount, status: 'succeeded', payment_intent: c.ref, metadata: c.metadata, livemode: false, created: seconds() });
-  const showSession = (s) => ({ id: s.id, object: 'checkout.session', mode: s.mode, status: s.paid ? 'complete' : 'open', payment_status: s.paid ? 'paid' : 'unpaid',
+  const showSession = (s) => ({ id: s.id, object: 'checkout.session', mode: s.mode, status: s.paid ? 'complete' : s.expired ? 'expired' : 'open', payment_status: s.paid ? 'paid' : 'unpaid',
     amount_total: s.amount, amount_subtotal: s.amount, currency: s.currency, metadata: s.metadata, client_reference_id: s.clientReference ?? null,
     payment_intent: s.intent?.id ?? null, customer: null, customer_email: s.email ?? null, customer_details: { email: s.email ?? 'buyer@example.test' },
-    success_url: s.successUrl, cancel_url: s.cancelUrl, url: s.paid ? null : `${api.url}/pay/${s.id}`, livemode: false, created: s.created });
+    success_url: s.successUrl, cancel_url: s.cancelUrl, url: s.paid || s.expired ? null : `${api.url}/pay/${s.id}`, livemode: false, created: s.created });
   const showRefund = (r) => ({ id: r.id, object: 'refund', amount: r.amount, currency: r.currency, charge: r.charge.id, payment_intent: r.charge.ref, status: 'succeeded', metadata: {}, created: seconds() });
 
   function confirm(intent) {
@@ -112,8 +112,16 @@ export async function startProvider({ holdMs = 750 } = {}) {
         sessions.set(session.id, session);
         return { status: 200, body: showSession(session) };
       }
+      if (!third) {
+        const list = [...sessions.values()].reverse().filter((s) => !query.get('payment_intent') || s.intent?.id === query.get('payment_intent'));
+        return { status: 200, body: { object: 'list', url: '/v1/checkout/sessions', data: list.map(showSession), has_more: false } };
+      }
       const session = sessions.get(third);
       if (!session) return stripeError(404, `No such checkout.session: '${third}'`, 'resource_missing');
+      if (method === 'POST' && fourth === 'expire') {
+        if (session.paid || session.expired) return stripeError(400, 'Only Checkout Sessions with a status in ["open"] can be expired.');
+        session.expired = true;
+      }
       if (fourth === 'line_items') return { status: 200, body: { object: 'list', data: [], has_more: false } };
       return { status: 200, body: showSession(session) };
     }
@@ -122,11 +130,16 @@ export async function startProvider({ holdMs = 750 } = {}) {
         const charge = charges.find((c) => (f.charge ? c.id === f.charge : c.ref && c.ref === f.payment_intent));
         if (!charge) return stripeError(404, 'No such charge or payment_intent', 'resource_missing');
         const left = charge.amount - charge.refunded;
+        if (left === 0) refusedRefunds.push(charge.id);
         if (left === 0) return stripeError(400, `Charge ${charge.id} has already been refunded.`, 'charge_already_refunded');
         const amount = f.amount === undefined ? left : wholeAmount(f.amount);
         if (!amount) return stripeError(400, 'Invalid positive integer', 'parameter_invalid_integer');
         if (amount > left) return stripeError(400, 'Refund amount is greater than unrefunded amount on charge');
         return { status: 200, body: showRefund(giveBack(charge, amount)), money: true };
+      }
+      if (sub) {
+        const refund = refunds.find((r) => r.id === sub);
+        return refund ? { status: 200, body: showRefund(refund) } : stripeError(404, `No such refund: '${sub}'`, 'resource_missing');
       }
       const list = refunds.filter((r) => !query.get('payment_intent') || r.charge.ref === query.get('payment_intent'));
       return { status: 200, body: { object: 'list', data: list.map(showRefund), has_more: false } };
@@ -184,6 +197,7 @@ export async function startProvider({ holdMs = 750 } = {}) {
       if (f.reference && refunds.some((r) => r.reference.toLowerCase() === f.reference.toLowerCase())) return paystackError(409, `A refund with reference ${f.reference} already exists`);
       const left = charge.amount - charge.refunded;
       const amount = f.amount === undefined ? charge.amount : wholeAmount(f.amount);
+      if (!left) refusedRefunds.push(charge.id);
       if (!amount || amount > left) return paystackError(400, left ? 'Refund amount cannot be more than the amount left on the transaction' : 'Transaction has been fully reversed');
       return { ...paystackOk('Refund has been queued for processing', showPaystackRefund(giveBack(charge, amount, f.reference))), money: true };
     }
@@ -243,13 +257,14 @@ export async function startProvider({ holdMs = 750 } = {}) {
   // ---- webhooks
   const api = {
     url: `http://127.0.0.1:${server.address().port}`,
-    charges, refunds, unknown, calls,
+    charges, refunds, refusedRefunds, unknown, calls,
     hold,
     dropNextReply: () => { dropNext = true; },
     declineNextCharge: () => { declineNext = true; },
     // The customer finishes the newest payment page, or pays the newest unconfirmed intent.
     customerPays() {
       const session = [...sessions.values()].at(-1), tx = [...transactions.values()].at(-1), intent = [...intents.values()].at(-1);
+      if (session?.expired) return false;
       if (session && !session.paid) {
         session.intent = newIntent({ metadata: session.intentMetadata }, session.amount, session.currency);
         confirm(session.intent);

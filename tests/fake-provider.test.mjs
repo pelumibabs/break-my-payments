@@ -106,3 +106,37 @@ test('a forged webhook has a wrong signature, or none', async (t) => {
   const [, at, v1] = headers['stripe-signature'].match(/t=(\d+),v1=(\w+)/);
   assert.notEqual(v1, createHmac('sha256', SECRETS.stripe.webhook).update(`${at}.${raw}`).digest('hex'));
 });
+
+test('Stripe: checkout pages can be listed and expired, and one refund looked up', async (t) => {
+  const p = await startProvider({ holdMs: 50 });
+  t.after(() => p.close());
+  const call = async (method, where, form) => {
+    const res = await fetch(p.url + where, { method, ...(form && { body: new URLSearchParams(form) }) });
+    return { status: res.status, body: await res.json() };
+  };
+  const page = { mode: 'payment', 'line_items[0][price_data][currency]': 'eur', 'line_items[0][price_data][unit_amount]': '1999' };
+  const unpaid = (await call('POST', '/v1/checkout/sessions', page)).body;
+  assert.equal((await call('POST', `/v1/checkout/sessions/${unpaid.id}/expire`)).body.status, 'expired');
+  assert.equal(p.customerPays(), false, 'nobody can pay on an expired page');
+  assert.equal((await call('POST', `/v1/checkout/sessions/${unpaid.id}/expire`)).status, 400);
+  const paid = (await call('POST', '/v1/checkout/sessions', page)).body;
+  p.customerPays();
+  const intent = (await call('GET', `/v1/checkout/sessions/${paid.id}`)).body.payment_intent;
+  assert.equal((await call('POST', `/v1/checkout/sessions/${paid.id}/expire`)).status, 400);
+  assert.deepEqual((await call('GET', `/v1/checkout/sessions?payment_intent=${intent}`)).body.data.map((s) => s.id), [paid.id]);
+  assert.equal((await call('GET', '/v1/checkout/sessions')).body.data.length, 2);
+  const refund = (await call('POST', '/v1/refunds', { payment_intent: intent })).body;
+  assert.equal((await call('GET', `/v1/refunds/${refund.id}`)).body.id, refund.id);
+  assert.equal((await call('GET', '/v1/refunds/re_unknown')).status, 404);
+});
+test('Stripe: a repeated refund counts as refused only when no key protected it', async (t) => {
+  const p = await open(t);
+  const pay = async () => (await stripe(p, '/v1/payment_intents', PAY)).body.id;
+  const safe = { payment_intent: await pay() }, unsafe = { payment_intent: await pay() };
+  await Promise.all([stripe(p, '/v1/refunds', safe, 'r1'), stripe(p, '/v1/refunds', safe, 'r1')]);
+  assert.equal(p.refusedRefunds.length, 0);
+  await stripe(p, '/v1/refunds', unsafe);
+  await stripe(p, '/v1/refunds', unsafe);
+  assert.equal(p.refusedRefunds.length, 1);
+  assert.equal(p.refunds.length, 2);
+});

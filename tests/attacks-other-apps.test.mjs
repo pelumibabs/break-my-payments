@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { runAttacks } from '../skills/break-my-payments/scripts/attacks.mjs';
+import { loadMap } from '../skills/break-my-payments/scripts/map.mjs';
 import { attack, brief, demo, root } from './helpers/attack.mjs';
 
 test('a Python app with SQLite, cookies and forms: finds its two bugs and says what it could not test',
@@ -30,6 +32,41 @@ test('a shop that hides a failed payment behind a redirect: the customer tries a
     assert.equal(found[2], 'overcharged 1299 gbp');
     assert.equal(found[3], 'not tested');
   });
+
+test('attack 6: a refund the app makes by itself when a payment webhook arrives',
+  { skip: ['python3', 'sqlite3'].some((c) => spawnSync(c, ['--version']).status !== 0) && 'needs python3 and sqlite3' }, async (t) => {
+    const map = JSON.parse(fs.readFileSync(path.join(root, 'tests/fixtures/python-shop/payment-map.json'), 'utf8'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refund-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    map.dir = path.join(root, 'tests/fixtures/python-shop');
+    map.flow.refund = { webhook: 'paid' };
+    delete map.notFound;
+    const six = async (amount) => {
+      map.app.env.SOLD_OUT = String(amount);
+      fs.writeFileSync(path.join(dir, 'map.json'), JSON.stringify(map));
+      return (await runAttacks(loadMap(path.join(dir, 'map.json')), { only: [6] })).attacks[0];
+    };
+    assert.deepEqual((await six(500)).money, [{ side: 'lost', amount: 500, currency: 'gbp' }]);
+    const whole = await six(1299);
+    assert.equal(whole.status, 'ok');
+    assert.match(whole.happened, /provider refused the second/);
+  });
+
+// ---- attack 8 has two halves
+const eight = async (t, change) => (await runAttacks(loadMap(changedMap(t, change)), { only: [8] })).attacks[0];
+test('attack 8: a missing half is reported, never passed', async (t) => {
+  const noSplit = await eight(t, (m) => { delete m.read.splits; });
+  assert.deepEqual([noSplit.status, noSplit.money.length], ['bug', 1]);
+  assert.match(noSplit.partial, /split was not tested/i);
+  assert.equal(noSplit.places[0].line, fs.readFileSync(path.join(root, 'demo/leaky-shop/server.mjs'), 'utf8').split('\n').findIndex((l) => l.includes('Math.trunc(')) + 1);
+  assert.match((await eight(t, (m) => { delete m.rounding; })).partial, /price rounding was not tested/i);
+  const neither = await eight(t, (m) => { delete m.rounding; delete m.read.splits; });
+  assert.equal(neither.status, 'not tested');
+});
+test('attack 8: a price that no rounding mistake could change proves nothing', async (t) => {
+  const run = await eight(t, (m) => { m.rounding = { amount: 5000 }; });
+  assert.match(run.partial, /price rounding was not tested.*19\.99/i);
+});
 
 // ---- when the run must not go ahead
 function changedMap(t, change) {

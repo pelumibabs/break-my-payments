@@ -37,7 +37,7 @@ async function openShop(t, name, stubOptions) {
     return { status: res.status, body: await res.json() };
   };
   const shop = { stub, post, db: () => JSON.parse(fs.readFileSync(dbFile, 'utf8')) };
-  shop.order = async () => (await post('/orders', { items: [{ sku: 'print', qty: 1 }, { sku: 'frame', qty: 1 }] })).body;
+  shop.order = async (items = [{ sku: 'print', qty: 1 }, { sku: 'frame', qty: 1 }]) => (await post('/orders', { items })).body;
   shop.pay = (id, extra = {}) => post(`/orders/${id}/pay`, { card: 'pm_card_visa', amount: 5000, currency: 'usd', ...extra });
   shop.webhook = (event, { sign = true, secret = SECRET } = {}) => {
     const raw = JSON.stringify(event), at = Math.floor(Date.now() / 1000);
@@ -93,6 +93,11 @@ const cases = [
   ['8 three equal shares add up to 5000', 5001, 5000, async (t, name) => {
     const s = await openShop(t, name); const { orderId } = await s.order(); await s.pay(orderId); await s.webhook(paid(orderId));
     return sum(s.db().payouts);
+  }],
+  ['8 a 19.99 mug is charged as 1999 cents', 1998, 1999, async (t, name) => {
+    const s = await openShop(t, name); const { orderId, total } = await s.order([{ sku: 'mug', qty: 1 }]);
+    await s.pay(orderId, { amount: total });
+    return sum(s.stub.charges);
   }],
 ];
 for (const [title, leaky, safe, run] of cases) {

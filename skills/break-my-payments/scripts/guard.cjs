@@ -1,8 +1,7 @@
 // Loaded into Node apps before their own code (NODE_OPTIONS=--require).
 // 1. Calls written for api.stripe.com or api.paystack.co go to the fake provider.
 // 2. Any other connection that leaves this machine is refused.
-// It covers http, https, tls, net and fetch. It does not cover native add-ons,
-// which is why the system-level block is used whenever there is one.
+// This is a convenience, not the safety block: that is done by the operating system (isolation.mjs).
 const fs = require('node:fs');
 const http = require('node:http');
 const https = require('node:https');

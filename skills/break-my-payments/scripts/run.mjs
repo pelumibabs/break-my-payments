@@ -1,27 +1,39 @@
 #!/usr/bin/env node
-// node run.mjs <map.json> [--provider stripe|paystack] [--only 1,3] [--report file] [--save file] [--compare earlier-save]
-// Exit codes: 0 nothing wrong, 1 bugs found, 2 nothing was tested, 3 refused by the safety gate.
+// node run.mjs <map.json> [--confirm code] [--provider stripe|paystack] [--only 1,3] [--report file] [--save file] [--compare earlier-save]
+// The first call only prints the plan and a code. Add --confirm <code> to carry that plan out.
+// Exit codes: 0 nothing wrong, 1 bugs found, 2 nothing was tested, 3 refused by the safety gate, 4 waiting for --confirm.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { runAttacks } from './attacks.mjs';
+import { chosen, runAttacks, safetyGate } from './attacks.mjs';
 import { Refusal } from './gate.mjs';
 import { enterEmptyNetwork } from './isolation.mjs';
 import { loadMap } from './map.mjs';
+import { makePlan } from './plan.mjs';
 import { compareText, toMarkdown, toText } from './report.mjs';
 
-export async function main(args) {
+// askFirst is only turned off by demo/run.mjs, which can start nothing but the two demo shops.
+export async function main(args, { askFirst = true } = {}) {
   const { values, positionals: [file] } = parseArgs({ args, allowPositionals: true, options: {
-    provider: { type: 'string' }, only: { type: 'string' }, report: { type: 'string', default: 'payment-report.md' }, save: { type: 'string' }, compare: { type: 'string' },
+    provider: { type: 'string' }, only: { type: 'string' }, report: { type: 'string', default: 'payment-report.md' }, save: { type: 'string' }, compare: { type: 'string' }, confirm: { type: 'string' },
   } });
-  if (!file) { console.error('Usage: node run.mjs <map.json> [--provider stripe|paystack] [--only 1,3] [--report file] [--save file] [--compare earlier-save]'); return 2; }
+  if (!file) { console.error('Usage: node run.mjs <map.json> [--confirm code] [--provider stripe|paystack] [--only 1,3] [--report file] [--save file] [--compare earlier-save]'); return 2; }
   enterEmptyNetwork();
   try {
     const map = loadMap(file, values);
     const before = values.compare && JSON.parse(fs.readFileSync(values.compare, 'utf8'));
-    console.log(`Attacking ${map.name} with fake money.`);
-    const run = await runAttacks(map, { only: values.only?.split(',').map(Number), say: (line) => console.log(line) });
+    const only = values.only?.split(',').map(Number);
+    const plan = makePlan(map, chosen(only), await safetyGate(map, os.tmpdir()));
+    console.log(plan.text);
+    if (askFirst && values.confirm !== plan.code) {
+      if (values.confirm) console.log('\nThat code does not belong to this plan.');
+      console.log(`\nNothing has run yet. Show this plan to the user. If they agree, run the same command again with --confirm ${plan.code}`);
+      return 4;
+    }
+    console.log(`\nAttacking ${map.name} with fake money.`);
+    const run = await runAttacks(map, { only, say: (line) => console.log(line) });
     fs.writeFileSync(values.report, toMarkdown(run, before));
     if (values.save) fs.writeFileSync(values.save, JSON.stringify(run, null, 2));
     console.log(toText(run));

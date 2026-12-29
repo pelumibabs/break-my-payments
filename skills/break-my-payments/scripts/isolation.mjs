@@ -1,6 +1,6 @@
-// Stops the app under attack from reaching anything outside this machine.
-// "system": the operating system refuses the connection, whatever language the app is in.
-// "node":   a guard loaded into the app refuses it. Node apps only.
+// Stops the app under attack from reaching anything outside this machine. The operating
+// system refuses the connection, whatever language the app is in. If this machine has no
+// such block (Windows, for one), the run is refused.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,6 +10,7 @@ import { Refusal, childEnv } from './gate.mjs';
 
 const GUARD = fileURLToPath(new URL('./guard.cjs', import.meta.url));
 
+// Loaded into Node apps so that calls written for the real provider go to the fake one.
 export function guardEnv(workdir, providerUrl) {
   return {
     NODE_OPTIONS: `--require ${JSON.stringify(GUARD)}`,
@@ -17,15 +18,31 @@ export function guardEnv(workdir, providerUrl) {
     ...(providerUrl && { BMP_PROVIDER_URL: providerUrl }),
   };
 }
-export function nodeIsolation(workdir, providerUrl) {
-  return { name: 'Node guard', level: 'node', wrap: (command) => command, env: guardEnv(workdir, providerUrl) };
+
+// For code the user did not write. Closes every place where people keep files, then opens
+// the app's own folder, this run's temporary folder and the running copy of Node.
+function confineRules(folder, workdir) {
+  const real = (file) => fs.realpathSync(file);
+  const sub = (file) => `(subpath ${JSON.stringify(file)})`;
+  const own = [folder, workdir].filter(Boolean).map(real);
+  const programs = [path.dirname(path.dirname(real(process.execPath))), real(GUARD)];
+  const parents = new Set();
+  for (let at of [...own, ...programs]) while (at !== '/') parents.add(at = path.dirname(at));
+  return [
+    `(deny file-read* ${['/Users', '/Volumes', '/private/tmp', '/private/var/folders'].map(sub).join(' ')})`,
+    '(deny file-write*)',
+    `(allow file-read* ${[...own, ...programs].map(sub).join(' ')})`,
+    `(allow file-read-metadata ${[...parents].map((p) => `(literal ${JSON.stringify(p)})`).join(' ')})`,
+    `(allow file-write* (subpath "/dev") ${own.map(sub).join(' ')})`,
+    '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.pasteboard.1"))',
+  ];
 }
 
 // macOS: sandbox-exec. Linux: the whole runner is restarted in an empty network
 // (see enterEmptyNetwork), so the app needs no wrapper of its own.
-export async function systemIsolation({ protect = [] } = {}) {
+export async function systemIsolation({ protect = [], confine, workdir, platform = process.platform } = {}) {
   let isolation = null;
-  if (process.platform === 'darwin') {
+  if (platform === 'darwin') {
     const quote = (file) => JSON.stringify(file);
     const files = protect.flatMap((file) => {
       const real = fs.existsSync(file) ? fs.realpathSync(file) : path.resolve(file);
@@ -33,10 +50,10 @@ export async function systemIsolation({ protect = [] } = {}) {
     });
     const profile = ['(version 1)', '(allow default)', '(deny network-outbound)',
       '(allow network-outbound (remote ip "localhost:*"))',
-      '(allow network-outbound (remote unix-socket (path-regex #"/\\.s\\.PGSQL\\.[0-9]+$")))', ...files].join('\n');
-    isolation = { name: 'macOS sandbox', level: 'system', wrap: (command) => ['/usr/bin/sandbox-exec', '-p', profile, ...command] };
-  } else if (process.platform === 'linux' && inEmptyNetwork()) {
-    isolation = { name: 'Linux empty network', level: 'system', wrap: (command) => command };
+      '(allow network-outbound (remote unix-socket (path-regex #"/\\.s\\.PGSQL\\.[0-9]+$")))', ...(confine ? confineRules(confine, workdir) : []), ...files].join('\n');
+    isolation = { name: 'macOS sandbox', wrap: (command) => ['/usr/bin/sandbox-exec', '-p', profile, ...command] };
+  } else if (platform === 'linux' && !confine && inEmptyNetwork()) {
+    isolation = { name: 'Linux empty network', wrap: (command) => command };
   }
   return isolation && (await canary(isolation)).blocked ? isolation : null;
 }
@@ -68,18 +85,14 @@ const CANARY = `
   });`;
 export async function canary(isolation) {
   const [command, ...args] = isolation.wrap([process.execPath, '-e', CANARY]);
-  const { stdout = '' } = spawnSync(command, args, { encoding: 'utf8', timeout: 10000, env: childEnv(process.env, isolation.env) });
+  const { stdout = '' } = spawnSync(command, args, { encoding: 'utf8', timeout: 10000, cwd: '/', env: childEnv(process.env) });
   const [outside, inside] = (stdout ?? '').trim().split(' ');
   // A machine that is offline also fails to connect, so only a refusal counts as a block.
-  const refusals = process.platform === 'linux' && isolation.level === 'system' ? ['ENETUNREACH'] : ['EPERM', 'EACCES', 'EBLOCKED'];
+  const refusals = process.platform === 'linux' ? ['ENETUNREACH'] : ['EPERM', 'EACCES'];
   return { blocked: refusals.includes(outside) && inside === 'connected', outside, inside };
 }
 
-const NODE_COMMANDS = new Set(['node', 'npm', 'npx', 'yarn', 'pnpm', path.basename(process.execPath)]);
-export async function chooseIsolation({ command, candidates }) {
-  for (const isolation of candidates.filter(Boolean)) {
-    if (isolation.level === 'node' && !NODE_COMMANDS.has(path.basename(command[0]))) continue;
-    if ((await canary(isolation)).blocked) return isolation;
-  }
-  throw new Refusal('nothing on this machine can stop the app reaching a real payment provider, so no attack was run.');
+export async function requireBlock(isolation) {
+  if (isolation && (await canary(isolation)).blocked) return isolation;
+  throw new Refusal('nothing on this machine can block the app\'s network access, so it could reach a real payment provider. This needs macOS with sandbox-exec, or Linux with unshare. Nothing was run.');
 }

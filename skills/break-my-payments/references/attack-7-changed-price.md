@@ -4,7 +4,7 @@
 
 **Should happen.** The server's price and currency are charged, or the request is refused.
 
-**How the money is counted.** Order price less what was paid, if the order was still delivered. When another currency was paid, the whole price counts as lost, and the foreign amount is shown beside it but never converted or added. Counted as business lost.
+**How the money is counted.** Order price less what was paid, if the order was still delivered. When another currency was paid, the whole price counts as lost, because none of it arrived. The amount that did arrive is shown beside the loss and under the total, so nobody reads it as nothing received. It is never converted, subtracted or added. Counted as business lost.
 
 **Usual cause.** The amount comes from the request body.
 

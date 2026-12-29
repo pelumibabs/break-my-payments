@@ -2,11 +2,13 @@
 # price, but a double click pays twice and a repeated webhook delivers again.
 # With NO_WEBHOOK=1 it delivers straight after the charge, and answers a failed
 # payment with a redirect and "please try again", as many real shops do.
+# With SOLD_OUT=<amount> it refunds that much when a payment arrives, instead of delivering.
 import hashlib, hmac, json, os, re, secrets, sqlite3, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PRICE = 1299
 NO_WEBHOOK = os.environ.get("NO_WEBHOOK")
+SOLD_OUT = os.environ.get("SOLD_OUT")
 SESSIONS = {}
 
 def db():
@@ -72,6 +74,9 @@ class App(BaseHTTPRequestHandler):
         event = json.loads(raw)
         if event["type"] == "payment_intent.succeeded":
             order_id = event["data"]["object"]["metadata"]["order"]
+            if SOLD_OUT:
+                stripe("/v1/refunds", {"payment_intent": event["data"]["object"]["id"], "amount": SOLD_OUT})
+                return self.reply(200, "refunded")
             with db() as con:
                 con.execute("UPDATE orders SET status='paid' WHERE id=?", (order_id,))
                 con.execute("INSERT INTO downloads VALUES(?)", (order_id,))

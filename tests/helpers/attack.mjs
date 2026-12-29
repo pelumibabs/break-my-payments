@@ -19,6 +19,13 @@ export const LEAKY = {
   5: 'lost 5000 usd',        // shipped a 50.00 order nobody paid for
   6: 'lost 2000 usd',        // the 20.00 frame was refunded twice
   7: 'lost 4900 usd + lost 5000 usd', // paid 1.00 for a 50.00 order, then paid in naira
-  8: 'lost 1 usd',           // three shares of 16.67 are 50.01
+  8: 'lost 1 usd + lost 1 usd', // three shares of 16.67 are 50.01, then a 19.99 mug is charged as 19.98
 };
 export const ALL_OK = Object.fromEntries(Object.keys(LEAKY).map((id) => [id, 'ok']));
+
+// Runs a command that asks for --confirm: once for the plan, then again with the code it gives.
+export async function confirmed(run, args) {
+  const plan = await run(args);
+  const code = plan.out.match(/--confirm (\w+)/)?.[1];
+  return code ? run([...args, '--confirm', code]) : plan;
+}

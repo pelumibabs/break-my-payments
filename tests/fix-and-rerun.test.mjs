@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { compareText } from '../skills/break-my-payments/scripts/report.mjs';
-import { demo, root } from './helpers/attack.mjs';
+import { confirmed, demo, root } from './helpers/attack.mjs';
 
 const scripts = path.join(root, 'skills/break-my-payments/scripts');
 const node = (args, cwd) => new Promise((resolve) => {
@@ -18,6 +18,7 @@ const node = (args, cwd) => new Promise((resolve) => {
   child.stderr.on('data', (d) => { out += d; });
   child.on('close', (status) => resolve({ status, out }));
 });
+const attack = (args, cwd) => confirmed((all) => node([path.join(scripts, 'run.mjs'), ...all], cwd), args);
 function shopCopy(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my shop-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -36,26 +37,26 @@ const useSafeCode = (dir) => { for (const f of ['server.mjs', 'payments.mjs']) f
 
 // Each of these works in its own folder with its own processes, so they can overlap.
 describe('on a copy of leaky-shop', { concurrency: 3 }, () => {
-test('a full fix goes from 419.01 USD to nothing, and the report shows both', async (t) => {
+test('a full fix goes from 419.02 USD to nothing, and the report shows both', async (t) => {
   const dir = shopCopy(t);
-  const before = await node([path.join(scripts, 'run.mjs'), 'map.json', '--save', 'before.json'], dir);
+  const before = await attack(['map.json', '--save', 'before.json'], dir);
   assert.equal(before.status, 1, before.out);
   useSafeCode(dir);
-  const after = await node([path.join(scripts, 'run.mjs'), 'map.json', '--compare', 'before.json'], dir);
+  const after = await attack(['map.json', '--compare', 'before.json'], dir);
   assert.equal(after.status, 0, after.out);
-  assert.match(after.out, /Before the fix: 419\.01 USD wrong, 8 bugs\./);
+  assert.match(after.out, /Before the fix: 419\.02 USD wrong, 8 bugs\./);
   assert.match(after.out, /After the fix: +0\.00 USD wrong, 0 bugs\./);
   assert.match(fs.readFileSync(path.join(dir, 'payment-report.md'), 'utf8'), /## Before and after/);
 });
 
 test('fixing one bug clears only that one', async (t) => {
   const dir = shopCopy(t);
-  await node([path.join(scripts, 'run.mjs'), 'map.json', '--save', 'before.json', '--only', '7,8'], dir);
+  await attack(['map.json', '--save', 'before.json', '--only', '7,8'], dir);
   edit(path.join(dir, 'shop/server.mjs'), [['card, amount, currency });', 'card, amount: order.total, currency: order.currency });']]);
-  const after = await node([path.join(scripts, 'run.mjs'), 'map.json', '--compare', 'before.json', '--only', '7,8'], dir);
+  const after = await attack(['map.json', '--compare', 'before.json', '--only', '7,8'], dir);
   assert.equal(after.status, 1, after.out);
   assert.match(after.out, /7 +99\.00 USD +-> +fixed/);
-  assert.match(after.out, /8 +0\.01 USD +-> +still 0\.01 USD/);
+  assert.match(after.out, /8 +0\.02 USD +-> +still 0\.02 USD/);
 });
 
 test('leaves one regression test per bug: they fail on the bug and pass on the fix', async (t) => {

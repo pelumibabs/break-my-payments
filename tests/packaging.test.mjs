@@ -30,5 +30,6 @@ test('plugin and marketplace names match the README', () => {
   assert.ok(fs.readFileSync(path.join(root, 'README.md'), 'utf8').includes(`/plugin install ${plugin.name}@${market.name}`));
 });
 test('the README picture shows the hand-worked total', () => {
-  assert.match(fs.readFileSync(path.join(root, 'docs/leaky-shop.svg'), 'utf8'), /419\.01 USD wrong/);
+  assert.match(fs.readFileSync(path.join(root, 'docs/leaky-shop.svg'), 'utf8'), /419\.02 USD wrong/);
+  assert.match(fs.readFileSync(path.join(root, 'docs/leaky-shop.svg'), 'utf8'), /50\.00 NGN/);
 });

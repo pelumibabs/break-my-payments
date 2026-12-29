@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { checkDatabaseHandover, checkKeys, checkTarget } from './gate.mjs';
-import { chooseIsolation, nodeIsolation, systemIsolation } from './isolation.mjs';
+import { requireBlock, systemIsolation } from './isolation.mjs';
 import { openDatabase, MissingTool } from './database.mjs';
 import { startProvider } from './fake-provider.mjs';
 import { Customer, NotTested, runSetup, startApp } from './app.mjs';
@@ -18,7 +18,7 @@ export const NAMES = {
   5: 'A webhook with a bad or missing signature',
   6: 'Two refunds at the same moment',
   7: 'The browser sends a lower price or another currency',
-  8: 'A split that does not divide evenly',
+  8: 'A split or a price that does not round cleanly',
 };
 const EVENTS = { stripe: { paid: ['payment_intent.succeeded'], refunded: ['charge.refunded'] }, paystack: { paid: ['charge.success'], refunded: ['refund.processed'] } };
 const SETTLE_MS = 200;
@@ -27,21 +27,29 @@ const bug = (happened, money = [], more = {}) => ({ status: 'bug', happened, mon
 const ok = (happened) => ({ status: 'ok', happened, money: [] });
 const skip = (reason) => { throw new NotTested(reason); };
 
-export async function runAttacks(map, { holdMs = 750, only, say = () => {} } = {}) {
-  // The safety gate. Any of these can refuse the whole run.
+export const chosen = (only) => Object.keys(NAMES).map(Number).filter((id) => !only || only.includes(id));
+
+// Every check that can refuse the whole run. Starts nothing belonging to the app.
+export async function safetyGate(map, workdir) {
   checkTarget((map.app.url ?? 'http://localhost').replace('{{port}}', '80'));
   checkKeys({ env: process.env, dir: map.dir });
   checkDatabaseHandover(map);
-  const ids = Object.keys(NAMES).map(Number).filter((id) => !only || only.includes(id));
-  const finish = (attacks, more = {}) => ({ name: map.name, provider: map.provider, price: map.price, dir: map.dir, attacks: attacks.map((a) => ({ name: NAMES[a.id], code: map.code[a.id], ...a })), ...more });
+  const protect = map.database.type !== 'postgres' && map.database.source ? [map.database.source] : [];
+  return requireBlock(await systemIsolation({ protect, confine: map.confine, workdir }));
+}
+
+export async function runAttacks(map, { holdMs = 750, only, say = () => {} } = {}) {
+  const ids = chosen(only);
+  // The lines a fix would change, one for each thing that went wrong.
+  const places = ({ id, keys = [String(id)] }) => keys.map((key) => ({ key, ...map.code[key] }));
+  const finish = (attacks, more = {}) => ({ name: map.name, provider: map.provider, price: map.price, dir: map.dir, attacks: attacks.map((a) => ({ name: NAMES[a.id], places: places(a), ...a })), ...more });
   const none = (reason, more) => finish(ids.map((id) => ({ id, status: 'not tested', reason, money: [] })), more);
 
   const workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'break-my-payments-'));
   let databases;
   try {
-    const protect = map.database.type !== 'postgres' && map.database.source ? [map.database.source] : [];
-    const isolation = await chooseIsolation({ command: map.app.start, candidates: [await systemIsolation({ protect }), nodeIsolation(workdir)] });
-    const about = { isolation: { name: isolation.name, level: isolation.level } };
+    const isolation = await safetyGate(map, workdir);
+    const about = { isolation: { name: isolation.name }, confined: Boolean(map.confine) };
     say(`Safety gate passed. Outgoing calls are blocked by: ${isolation.name}.`);
     try {
       databases = await openDatabase(map.database, workdir);
@@ -63,7 +71,7 @@ export async function runAttacks(map, { holdMs = 750, only, say = () => {} } = {
     for (const id of ids) {
       let result;
       try {
-        if (map.notFound?.[id]) skip(map.notFound[id]);
+        if (map.notFound?.[id] && id !== 8) skip(map.notFound[id]);
         result = await ATTACKS[id](lab);
       } catch (err) {
         if (!(err instanceof NotTested)) throw err;
@@ -148,12 +156,12 @@ class Shop {
     this.customer = new Customer(app, database);
     this.events = { ...EVENTS[lab.map.provider], ...lab.map.webhook };
   }
-  async order(steps = this.lab.map.flow.order ?? []) {
-    for (const step of this.lab.map.flow.setup ?? []) await this.customer.must(step);
+  async order(steps = this.lab.map.flow.order ?? [], setup = this.lab.map.flow.setup ?? []) {
+    for (const step of setup) await this.customer.must(step);
     for (const step of steps) await this.customer.must(step);
   }
-  async buy({ order, pay = this.lab.map.flow.pay } = {}) {
-    await this.order(order);
+  async buy({ setup, order, pay = this.lab.map.flow.pay } = {}) {
+    await this.order(order, setup);
     await this.customer.must(pay);
     if (this.lab.map.flow.hosted) this.provider.customerPays();
   }
@@ -292,26 +300,31 @@ const ATTACKS = {
   6: async (lab) => {
     const { refund, refundSetup = [] } = lab.map.flow;
     if (!refund) skip('no refund route was found.');
+    // Some apps refund by themselves, when a payment arrives for an order they can no longer fill.
+    const byWebhook = refund.webhook === 'paid';
+    if (byWebhook && !lab.map.webhook) skip('no webhook route was found.');
     const refundTimes = (times) => lab.clean(async (shop) => {
-      await shop.buyAndConfirm();
+      if (byWebhook) await shop.buy(); else await shop.buyAndConfirm();
       for (const step of refundSetup) await shop.customer.must(step);
-      if (times === 1) await shop.customer.must(refund);
-      else { shop.provider.hold(times); await Promise.all(Array.from({ length: times }, () => shop.customer.send(refund))); }
+      const events = byWebhook && shop.paidEvents(); // the same events each time, as a provider would repeat them
+      if (times > 1) shop.provider.hold(times);
+      const ask = () => (byWebhook ? shop.deliver(events) : times === 1 ? shop.customer.must(refund) : shop.customer.send(refund));
+      await Promise.all(Array.from({ length: times }, ask));
       await shop.settle();
       const books = shop.read('refunds');
-      const asked = shop.provider.calls.filter((c) => /^POST .*refund/.test(c)).length;
-      return { paidOut: sum(shop.provider.refunds.map((r) => r.amount)), books: books && sum(books), asked };
+      return { paidOut: sum(shop.provider.refunds.map((r) => r.amount)), books: books && sum(books), refused: shop.provider.refusedRefunds.length };
     });
+    const what = byWebhook ? 'The payment webhook that sets off a refund arrived twice. The refunds' : 'Two refund requests';
     const once = await refundTimes(1);
     if (!once.paidOut) skip('a single ordinary refund moved no money.');
     const twice = await refundTimes(2);
     const extra = twice.paidOut - once.paidOut;
-    if (extra > 0) return bug(`Two refund requests for ${lab.show(once.paidOut)} paid out ${lab.show(twice.paidOut)}.`, [{ side: 'lost', amount: extra, currency: lab.price.currency }]);
+    if (extra > 0) return bug(`${what} for ${lab.show(once.paidOut)} paid out ${lab.show(twice.paidOut)}.`, [{ side: 'lost', amount: extra, currency: lab.price.currency }]);
     if (!twice.paidOut) skip('neither of two refunds at the same moment went through.');
     if (once.books === once.paidOut && twice.books > twice.paidOut) return bug(`The provider paid out ${lab.show(twice.paidOut)} but the app recorded ${lab.show(twice.books)} in refunds.`);
-    const saved = twice.asked > once.asked && once.paidOut === lab.price.amount
+    const saved = twice.refused && once.paidOut === lab.price.amount
       ? ' The app sent both and the provider refused the second, because the first had already returned everything. A part refund would not have that protection.' : '';
-    return ok(`Two refund requests paid out ${lab.show(twice.paidOut)} once.${saved}`);
+    return ok(`${what} paid out ${lab.show(twice.paidOut)} once.${saved}`);
   },
 
   7: async (lab) => {
@@ -346,20 +359,54 @@ const ATTACKS = {
     return found.length ? bug(found.join(' '), money, { received }) : ok(fine.join(' '));
   },
 
-  8: (lab) => {
-    if (!lab.map.read?.splits) skip('no split or percentage payment was found.');
-    return lab.clean(async (shop) => {
-      await shop.buyAndConfirm();
-      const parts = shop.read('splits');
-      if (!parts?.length) skip('an ordinary purchase recorded no split.');
-      const total = sum(parts), { amount, currency } = lab.price;
-      const said = `A ${lab.show(amount)} order was split into ${parts.length} parts that add up to ${lab.show(total)}.`;
-      if (total === amount) return ok(said);
-      const customersPay = lab.map.split?.paidBy === 'customers';
-      return bug(said, [{ side: customersPay && total > amount ? 'overcharged' : 'lost', amount: Math.abs(total - amount), currency }]);
-    });
+  // Two halves, each on its own database copy. One can run without the other.
+  8: async (lab) => {
+    const ran = [], missed = [];
+    for (const [key, half] of [['8', splitAddsUp], ['8b', priceIsExact]]) {
+      try { ran.push({ key, ...(await half(lab)) }); } catch (err) {
+        if (!(err instanceof NotTested)) throw err;
+        missed.push(err.message);
+      }
+    }
+    if (!ran.length) skip(missed.join(' '));
+    const bugs = ran.filter((half) => half.status === 'bug'), partial = missed.join(' ') || undefined;
+    if (bugs.length) return bug(bugs.map((b) => b.happened).join(' '), bugs.flatMap((b) => b.money), { keys: bugs.map((b) => b.key), partial });
+    return { ...ok(ran.map((half) => half.happened).join(' ')), partial };
   },
 };
+
+function splitAddsUp(lab) {
+  const no = (why) => skip(`The split was not tested: ${why}`);
+  if (!lab.map.read?.splits) no(lab.map.notFound?.[8] ?? 'no split or percentage payment was found.');
+  return lab.clean(async (shop) => {
+    await shop.buyAndConfirm();
+    const parts = shop.read('splits');
+    if (!parts?.length) no('an ordinary purchase recorded no split.');
+    const total = sum(parts), { amount, currency } = lab.price;
+    const said = `A ${lab.show(amount)} order was split into ${parts.length} parts that add up to ${lab.show(total)}.`;
+    if (total === amount) return ok(said);
+    const customersPay = lab.map.split?.paidBy === 'customers';
+    return bug(said, [{ side: customersPay && total > amount ? 'overcharged' : 'lost', amount: Math.abs(total - amount), currency }]);
+  });
+}
+
+// 19.99 * 100 is 1998.9999999999998 on a computer. Cutting off the decimals charges 19.98.
+async function priceIsExact(lab) {
+  const no = (why) => skip(`Price rounding was not tested: ${why}`);
+  const { rounding } = lab.map, { currency } = lab.price;
+  if (!rounding) no(lab.map.notFound?.['8b'] ?? 'the map has no purchase at a price such as 19.99.');
+  if (Math.trunc((rounding.amount / 100) * 100) === rounding.amount) no(`${lab.show(rounding.amount)} comes out right even when the code rounds badly. Use a price such as 19.99.`);
+  const charges = await lab.clean(async (shop) => {
+    try { await shop.buy(rounding); } catch (err) { if (err instanceof NotTested) no(err.message); throw err; }
+    return shop.provider.charges;
+  });
+  if (charges.length !== 1 || charges[0].currency !== currency) no(`the purchase should make one charge in ${currency.toUpperCase()}, but made ${charges.length}.`);
+  const [{ amount }] = charges, gap = amount - rounding.amount;
+  const said = `A price of ${lab.show(rounding.amount)} was charged as ${lab.show(amount)}.`;
+  if (!gap) return ok(said);
+  if (Math.abs(gap) > 1) no(`${said} That is more than rounding can explain, so the map may be wrong.`);
+  return bug(said, [{ side: gap > 0 ? 'overcharged' : 'lost', amount: Math.abs(gap), currency }]);
+}
 
 function chargedOnce(lab, shop, what, replies) {
   const { amount, currency } = lab.price;

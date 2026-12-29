@@ -6,15 +6,18 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkTarget, checkResolvesLocally, checkKeys, findLiveKeys, childEnv, checkDatabaseHandover } from '../skills/break-my-payments/scripts/gate.mjs';
-import { chooseIsolation, systemIsolation, nodeIsolation, canary } from '../skills/break-my-payments/scripts/isolation.mjs';
+import { canary, guardEnv, requireBlock, systemIsolation } from '../skills/break-my-payments/scripts/isolation.mjs';
 import { openDatabase } from '../skills/break-my-payments/scripts/database.mjs';
 
+const root = fileURLToPath(new URL('..', import.meta.url));
 const tmp = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gate test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
+const nodeIsolation = (dir, providerUrl) => ({ wrap: (cmd) => cmd, env: guardEnv(dir, providerUrl) });
 const has = (cmd) => spawnSync(cmd, ['--version']).status === 0;
 // Put together here so this file never contains something that looks like a real key.
 const liveKey = (kind) => [kind, 'live', 'a1B2c3D4e5F6g7H8'].join('_');
@@ -120,10 +123,72 @@ test('Node guard: calls written for the real provider address go to the local on
 test('refuses when the block does not hold', async () => {
   const none = { name: 'nothing', wrap: (cmd) => cmd };
   assert.equal((await canary(none)).blocked, false);
-  await assert.rejects(chooseIsolation({ command: ['python3', 'app.py'], candidates: [none] }), /Refused/);
+  await assert.rejects(requireBlock(none), /Refused/);
 });
-test('refuses a non-Node app when only the Node guard is available', async (t) => {
-  await assert.rejects(chooseIsolation({ command: ['python3', 'app.py'], candidates: [nodeIsolation(tmp(t))] }), /Refused/);
+test('refuses on Windows, where there is no network block, even for a Node app', async () => {
+  assert.equal(await systemIsolation({ platform: 'win32' }), null);
+  await assert.rejects(requireBlock(null), /Refused: .*network/);
+});
+test('refuses the whole run on Windows: no plan, no app started, no report', (t) => {
+  const dir = tmp(t), fake = path.join(dir, 'windows.cjs');
+  fs.writeFileSync(fake, "Object.defineProperty(process, 'platform', { value: 'win32' });");
+  for (const extra of [[], ['--confirm', 'anything']]) {
+    const out = spawnSync(process.execPath, ['--require', fake, path.join(root, 'skills/break-my-payments/scripts/run.mjs'), path.join(root, 'demo/maps/leaky-shop.json'), ...extra], { cwd: dir, encoding: 'utf8' });
+    assert.equal(out.status, 3, out.stdout + out.stderr);
+    assert.match(out.stderr, /Refused: .*network/);
+    assert.equal(out.stdout, '');
+    assert.deepEqual(fs.readdirSync(dir), ['windows.cjs']);
+  }
+});
+
+// ---- nothing starts before the plan has been shown
+const runner = (dir, args) => spawnSync(process.execPath, [path.join(root, 'skills/break-my-payments/scripts/run.mjs'), ...args], { cwd: dir, encoding: 'utf8' });
+function markedMap(dir, change = () => {}) {
+  const map = JSON.parse(fs.readFileSync(path.join(root, 'demo/maps/leaky-shop.json'), 'utf8'));
+  fs.cpSync(path.join(root, 'demo/leaky-shop'), path.join(dir, 'shop'), { recursive: true });
+  map.dir = './shop';
+  map.app.setup = [['sh', '-c', 'echo ran >> ../started.txt']]; // leaves a mark if anything runs
+  map.app.env.EXTRA = 'sk_test_do_not_print';
+  change(map);
+  fs.writeFileSync(path.join(dir, 'map.json'), JSON.stringify(map));
+}
+test('without --confirm: prints the plan, runs nothing', (t) => {
+  const dir = tmp(t);
+  markedMap(dir);
+  const out = runner(dir, ['map.json']);
+  assert.equal(out.status, 4, out.stderr);
+  for (const part of [/node server\.mjs/, /echo ran/, /shop\.json/, /macOS sandbox|Linux/, /POST \/orders/, /Two refunds at the same moment/, /EXTRA/, /--confirm \w{8}/]) assert.match(out.stdout, part);
+  assert.doesNotMatch(out.stdout, /do_not_print/);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['map.json', 'shop']);
+});
+test('a made-up code, or the code of a plan that has since changed, starts nothing', (t) => {
+  const dir = tmp(t);
+  markedMap(dir);
+  const code = runner(dir, ['map.json', '--only', '8']).stdout.match(/--confirm (\w+)/)[1];
+  assert.equal(runner(dir, ['map.json', '--only', '8', '--confirm', 'yes']).status, 4);
+  assert.equal(runner(dir, ['map.json', '--only', '7', '--confirm', code]).status, 4);
+  markedMap(dir, (m) => m.app.setup.push(['sh', '-c', 'echo something else']));
+  assert.equal(runner(dir, ['map.json', '--only', '8', '--confirm', code]).status, 4);
+  assert.ok(!fs.existsSync(path.join(dir, 'started.txt')));
+  markedMap(dir);
+  assert.equal(runner(dir, ['map.json', '--only', '8', '--confirm', code]).status, 1);
+  assert.ok(fs.existsSync(path.join(dir, 'started.txt')));
+});
+
+// ---- code the user did not write
+test('confine: the app sees its own folder, not the rest of your files', { skip: noSystem || (process.platform !== 'darwin' && 'macOS only') }, async (t) => {
+  const dir = tmp(t), other = tmp(t), work = tmp(t);
+  fs.writeFileSync(path.join(other, 'private.txt'), 'private');
+  fs.writeFileSync(path.join(dir, 'own.txt'), 'own');
+  const box = await systemIsolation({ confine: dir, workdir: work });
+  const sh = (script) => { const [cmd, ...args] = box.wrap(['sh', '-c', script]); return spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', env: childEnv(process.env) }); };
+  assert.equal(sh('cat own.txt && echo x > new.txt').status, 0);
+  assert.equal(sh(`echo x > "${work}/new.txt"`).status, 0);
+  for (const bad of [`cat "${other}/private.txt"`, `ls "${other}"`, `echo x > "${other}/new.txt"`, `ls "${os.homedir()}"`, `ls "${root}"`, `echo x > "${path.dirname(os.homedir())}/Shared/bmp-test.txt"`]) {
+    assert.notEqual(sh(bad).status, 0, bad);
+  }
+  const [cmd, ...args] = box.wrap([process.execPath, '-e', 'console.log("node works")']);
+  assert.match(spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', env: childEnv(process.env, guardEnv(work)) }).stdout, /node works/);
 });
 
 // ---- database
@@ -191,10 +256,4 @@ test('refuses a missing or damaged database', { skip: !has('sqlite3') && 'sqlite
   spawnSync('sqlite3', [source, "CREATE TABLE a(x); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000) INSERT INTO a SELECT hex(randomblob(50)) FROM n;"]);
   fs.truncateSync(source, 40960); // as if it was copied half-way through a write
   await assert.rejects(openDatabase({ type: 'sqlite', source }, dir));
-});
-test('Node guard: refuses when the program that serves the app did not load it', { skip: !has('python3') && 'needs python3' }, async (t) => {
-  const { startApp } = await import('../skills/break-my-payments/scripts/app.mjs');
-  const dir = tmp(t);
-  const map = { dir, provider: 'stripe', database: { type: 'json' }, app: { start: ['python3', '-m', 'http.server', '{{port}}', '--bind', '127.0.0.1'] } };
-  await assert.rejects(startApp({ map, isolation: nodeIsolation(dir), provider: { url: 'http://127.0.0.1:9' }, database: { location: 'x' }, workdir: dir }), /Refused: the guard is not loaded/);
 });

@@ -4,8 +4,11 @@ import { randomBytes } from 'node:crypto';
 import * as db from './db.mjs';
 import * as payments from './payments.mjs';
 
-const PRICES = { print: 3000, frame: 2000 }; // cents
+const PRICES = { print: 30.00, frame: 20.00, mug: 19.99 }; // dollars
 const SELLERS = ['artist', 'printer', 'framer']; // each gets a third of the order
+
+// 19.99 * 100 is 1998.9999999999998, so round to the nearest cent. Everything after this is whole cents.
+const cents = (sku) => Math.round(PRICES[sku] * 100);
 
 const findOrder = (id) => db.read().orders.find((o) => o.id === id);
 
@@ -17,7 +20,7 @@ function once(key, job) {
 }
 
 function createOrder({ items }) {
-  const total = items.reduce((sum, item) => sum + PRICES[item.sku] * item.qty, 0);
+  const total = items.reduce((sum, item) => sum + cents(item.sku) * item.qty, 0);
   const order = { id: `ord-${randomBytes(8).toString('hex')}`, items, total, currency: 'usd',
     status: 'pending', chargeId: null, paid: false, refunded: 0 };
   db.update((data) => data.orders.push(order));
@@ -40,7 +43,7 @@ const refundItem = (id, { sku }) => once(`refund-${id}-${sku}`, async () => {
   if (!item) return [404, { error: 'No such item' }];
   const done = db.read().refunds.find((r) => r.orderId === id && r.sku === sku);
   if (done) return [200, { ok: true, refundId: done.refundId }];
-  const amount = PRICES[sku] * item.qty;
+  const amount = cents(sku) * item.qty;
   const refundId = await payments.refund({ chargeId: order.chargeId, amount, refundKey: `${id}-${sku}` });
   db.update((data) => data.refunds.push({ orderId: id, sku, amount, refundId }));
   return [200, { ok: true, refundId }];

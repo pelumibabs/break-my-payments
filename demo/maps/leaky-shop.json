@@ -69,6 +69,40 @@
       }
     }
   },
+  "rounding": {
+    "amount": 1999,
+    "order": [
+      {
+        "method": "POST",
+        "path": "/orders",
+        "json": {
+          "items": [
+            {
+              "sku": "mug",
+              "qty": 1
+            }
+          ]
+        },
+        "save": {
+          "orderId": {
+            "json": "orderId"
+          },
+          "total": {
+            "json": "total"
+          }
+        }
+      }
+    ],
+    "pay": {
+      "method": "POST",
+      "path": "/orders/{{orderId}}/pay",
+      "json": {
+        "card": "pm_card_visa",
+        "amount": "{{total}}",
+        "currency": "usd"
+      }
+    }
+  },
   "webhook": {
     "path": "/webhook"
   },
@@ -134,6 +168,10 @@
     "8": {
       "file": "server.mjs",
       "find": "Math.round(order.total / SELLERS.length)"
+    },
+    "8b": {
+      "file": "server.mjs",
+      "find": "const total = Math.trunc("
     }
   }
 }

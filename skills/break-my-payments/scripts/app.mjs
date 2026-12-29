@@ -1,9 +1,8 @@
 // Starts the app under attack and talks to it like a browser would.
 import { spawn, spawnSync } from 'node:child_process';
-import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { childEnv, checkResolvesLocally, Refusal } from './gate.mjs';
+import { childEnv, checkResolvesLocally } from './gate.mjs';
 import { guardEnv } from './isolation.mjs';
 import { SECRETS } from './fake-provider.mjs';
 import { fill } from './map.mjs';
@@ -63,13 +62,6 @@ export async function startApp({ map, isolation, provider, database, workdir }) 
     const up = await fetch(new URL(map.app.ready ?? '/', url), { redirect: 'manual', signal: AbortSignal.timeout(5000) }).then((r) => r.arrayBuffer()).then(() => true, () => false);
     if (up && !gone) break;
     await new Promise((r) => setTimeout(r, 50));
-  }
-  if (isolation.level === 'node') {
-    const log = fs.existsSync(env.BMP_GUARD_LOG) ? fs.readFileSync(env.BMP_GUARD_LOG, 'utf8') : '';
-    if (!log.split('\n').includes(`listening ${port}`)) {
-      await stop();
-      throw new Refusal('the guard is not loaded in the program that serves this app, so its outgoing calls cannot be blocked.');
-    }
   }
   return { url, stop, output: () => output };
 }

@@ -4,13 +4,13 @@ import { randomBytes } from 'node:crypto';
 import * as db from './db.mjs';
 import * as payments from './payments.mjs';
 
-const PRICES = { print: 3000, frame: 2000 }; // cents
+const PRICES = { print: 30.00, frame: 20.00, mug: 19.99 }; // dollars
 const SELLERS = ['artist', 'printer', 'framer']; // each gets a third of the order
 
 const findOrder = (id) => db.read().orders.find((o) => o.id === id);
 
 function createOrder({ items }) {
-  const total = items.reduce((sum, item) => sum + PRICES[item.sku] * item.qty, 0);
+  const total = Math.trunc(items.reduce((sum, item) => sum + PRICES[item.sku] * item.qty, 0) * 100); // cents
   const order = { id: `ord-${randomBytes(8).toString('hex')}`, items, total, currency: 'usd', status: 'pending', chargeId: null };
   db.update((data) => data.orders.push(order));
   return [201, { orderId: order.id, total, currency: order.currency }];
@@ -30,7 +30,7 @@ async function refundItem(id, { sku }) {
   const item = order?.items.find((i) => i.sku === sku);
   if (!item) return [404, { error: 'No such item' }];
   if (db.read().refunds.some((r) => r.orderId === id && r.sku === sku)) return [409, { error: 'Already refunded' }];
-  const amount = PRICES[sku] * item.qty;
+  const amount = Math.trunc(PRICES[sku] * item.qty * 100);
   const refundId = await payments.refund({ chargeId: order.chargeId, amount });
   db.update((data) => data.refunds.push({ orderId: id, sku, amount, refundId }));
   return [200, { ok: true, refundId }];

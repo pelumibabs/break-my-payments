@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { format } from '../skills/break-my-payments/scripts/money.mjs';
-import { headline, toMarkdown, totals } from '../skills/break-my-payments/scripts/report.mjs';
+import { headline, toMarkdown, toText, totals } from '../skills/break-my-payments/scripts/report.mjs';
 import { root } from './helpers/attack.mjs';
 
 const bug = (id, ...money) => ({ id, name: `attack ${id}`, status: 'bug', happened: 'It happened.', money });
@@ -28,6 +28,9 @@ test('money that came in as the wrong currency is mentioned but never counted', 
   const r = run({ ...bug(7, usd('lost', 5000)), received: [{ amount: 5000, currency: 'ngn' }] });
   assert.deepEqual(Object.keys(totals(r)), ['usd']);
   assert.match(toMarkdown(r), /received 50\.00 NGN instead.*not counted/i);
+  assert.match(toMarkdown(r), /\| Received in another currency \| 50\.00 NGN \|/);
+  assert.match(toText(r), /BUG  50\.00 USD lost, but 50\.00 NGN received/);
+  assert.match(toText(r), /Received in another currency: 50\.00 NGN/);
 });
 test('an attack that did not run is never called a pass', () => {
   const r = run({ id: 1, name: 'a', status: 'ok', happened: 'Fine.', money: [] }, { id: 6, name: 'b', status: 'not tested', reason: 'no refund route was found.', money: [] });
@@ -35,6 +38,12 @@ test('an attack that did not run is never called a pass', () => {
   const text = toMarkdown(r);
   assert.match(text, /## Not tested\n+- \*\*6\. b\*\*: no refund route was found\./);
   assert.doesNotMatch(text.split('## Not tested')[0], /6\. b/);
+});
+test('an attack that ran only in part says so, even when nothing was wrong', () => {
+  const r = run({ id: 8, name: 'a', status: 'ok', happened: 'Fine.', money: [], partial: 'The split was not tested: there is none.' });
+  assert.equal(headline(r), 'No money went wrong in this run. 0 bugs found. All 1 attacks ran, but part of 1 attack was not tested.');
+  assert.match(toText(r), /ok, in part\. The split was not tested: there is none\./);
+  assert.match(toMarkdown(r), /The split was not tested: there is none\./);
 });
 test('when nothing ran, the headline says so', () => {
   assert.equal(headline(run({ id: 1, name: 'a', status: 'not tested', reason: 'x', money: [] })), 'Nothing was tested.');
@@ -56,19 +65,21 @@ async function demo(t, args, env = {}) {
 }
 describe('the one command', { concurrency: 3 }, () => {
   // By hand: overcharged 50.00 + 50.00 = 100.00.
-  // Lost 100.00 + 50.00 + 50.00 + 20.00 + 49.00 + 50.00 + 0.01 = 319.01. Together 419.01.
+  // Lost 100.00 + 50.00 + 50.00 + 20.00 + 49.00 + 50.00 + 0.01 + 0.01 = 319.02. Together 419.02.
   test('leaky-shop gives the hand-worked total and exact lines', async (t) => {
     const { status, stdout, report } = await demo(t, ['leaky-shop']);
     assert.equal(status, 1, stdout);
-    assert.match(stdout, /Your checkout got 419\.01 USD wrong in this run\. 8 bugs found\./);
+    assert.match(stdout, /Your checkout got 419\.02 USD wrong in this run\. 8 bugs found\./);
     assert.match(report, /Customers overcharged \| 100\.00 USD/);
-    assert.match(report, /Business lost \| 319\.01 USD/);
+    assert.match(report, /Business lost \| 319\.02 USD/);
     const places = [...report.matchAll(/\*\*Where:\*\* `(\S+):(\d+)`\n\n```\n(.*)\n```/g)];
-    assert.equal(places.length, 8);
+    assert.equal(places.length, 9);
     for (const [, file, line, text] of places) {
       assert.equal(fs.readFileSync(path.join(root, 'demo/leaky-shop', file), 'utf8').split('\n')[line - 1].trim(), text);
     }
-    assert.equal(report.match(/\*\*Fix:\*\*/g).length, 8);
+    assert.equal(report.match(/\*\*Fix:\*\*/g).length, 9);
+    assert.match(stdout, /Plan for leaky-shop/);
+    assert.match(stdout, /50\.00 USD lost, but 50\.00 NGN received/);
   });
   test('safe-shop reports nothing wrong', async (t) => {
     const { status, stdout } = await demo(t, ['safe-shop']);
