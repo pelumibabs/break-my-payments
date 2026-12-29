@@ -1,0 +1,139 @@
+{
+  "name": "safe-shop",
+  "dir": "../safe-shop",
+  "provider": "stripe",
+  "app": {
+    "start": [
+      "node",
+      "server.mjs"
+    ],
+    "env": {
+      "PORT": "{{port}}",
+      "DB_FILE": "{{db}}",
+      "PAYMENT_PROVIDER": "{{providerName}}",
+      "STRIPE_API_BASE": "{{provider}}",
+      "STRIPE_SECRET_KEY": "{{secretKey}}",
+      "STRIPE_WEBHOOK_SECRET": "{{webhookSecret}}",
+      "PAYSTACK_API_BASE": "{{provider}}",
+      "PAYSTACK_SECRET_KEY": "{{secretKey}}",
+      "PAYSTACK_WEBHOOK_SECRET": "{{webhookSecret}}"
+    },
+    "ready": "/"
+  },
+  "database": {
+    "type": "json",
+    "source": "data/shop.json"
+  },
+  "price": {
+    "amount": 5000,
+    "currency": "usd"
+  },
+  "flow": {
+    "order": [
+      {
+        "method": "POST",
+        "path": "/orders",
+        "json": {
+          "items": [
+            {
+              "sku": "print",
+              "qty": 1
+            },
+            {
+              "sku": "frame",
+              "qty": 1
+            }
+          ]
+        },
+        "save": {
+          "orderId": {
+            "json": "orderId"
+          }
+        }
+      }
+    ],
+    "pay": {
+      "method": "POST",
+      "path": "/orders/{{orderId}}/pay",
+      "json": {
+        "card": "pm_card_visa",
+        "amount": 5000,
+        "currency": "usd"
+      }
+    },
+    "refund": {
+      "method": "POST",
+      "path": "/orders/{{orderId}}/refund",
+      "json": {
+        "sku": "frame"
+      }
+    }
+  },
+  "webhook": {
+    "path": "/webhook"
+  },
+  "read": {
+    "state": {
+      "from": "orders",
+      "where": {
+        "id": "{{orderId}}"
+      },
+      "select": "status"
+    },
+    "fulfilments": {
+      "from": "fulfilments",
+      "where": {
+        "orderId": "{{orderId}}"
+      },
+      "select": "qty"
+    },
+    "refunds": {
+      "from": "refunds",
+      "where": {
+        "orderId": "{{orderId}}"
+      },
+      "select": "amount"
+    },
+    "splits": {
+      "from": "payouts",
+      "where": {
+        "orderId": "{{orderId}}"
+      },
+      "select": "amount"
+    }
+  },
+  "code": {
+    "1": {
+      "file": "server.mjs",
+      "find": "const pay = (id, { card }) => once("
+    },
+    "2": {
+      "file": "payments.mjs",
+      "find": "async function untilAnswered(send)"
+    },
+    "3": {
+      "file": "server.mjs",
+      "find": "data.events.includes(event.id)"
+    },
+    "4": {
+      "file": "server.mjs",
+      "find": "if (order.refunded >= order.total) order.status = 'refunded';"
+    },
+    "5": {
+      "file": "server.mjs",
+      "find": "payments.signatureIsValid(raw, headers)"
+    },
+    "6": {
+      "file": "server.mjs",
+      "find": "const refundItem = (id, { sku }) => once("
+    },
+    "7": {
+      "file": "server.mjs",
+      "find": "amount: order.total, currency: order.currency"
+    },
+    "8": {
+      "file": "server.mjs",
+      "find": "function split(total, sellers)"
+    }
+  }
+}

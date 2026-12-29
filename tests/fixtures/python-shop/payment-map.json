@@ -1,0 +1,73 @@
+{
+  "name": "python-shop",
+  "dir": ".",
+  "provider": "stripe",
+  "app": {
+    "start": [
+      "python3",
+      "app.py"
+    ],
+    "env": {
+      "PORT": "{{port}}",
+      "DATABASE": "{{db}}",
+      "STRIPE_BASE": "{{provider}}",
+      "STRIPE_KEY": "{{secretKey}}",
+      "WEBHOOK_SECRET": "{{webhookSecret}}"
+    }
+  },
+  "database": {
+    "type": "sqlite"
+  },
+  "price": {
+    "amount": 1299,
+    "currency": "gbp"
+  },
+  "flow": {
+    "setup": [
+      {
+        "method": "GET",
+        "path": "/",
+        "save": {
+          "token": {
+            "regex": "name=token value=(\\w+)"
+          }
+        }
+      }
+    ],
+    "pay": {
+      "method": "POST",
+      "path": "/buy",
+      "form": {
+        "token": "{{token}}",
+        "book": "1"
+      },
+      "save": {
+        "orderId": {
+          "header": "location",
+          "regex": "/orders/(\\d+)"
+        }
+      }
+    }
+  },
+  "webhook": {
+    "path": "/stripe/webhook"
+  },
+  "read": {
+    "state": "SELECT status FROM orders WHERE id = {{orderId}}",
+    "fulfilments": "SELECT COUNT(*) FROM downloads WHERE order_id = {{orderId}}"
+  },
+  "notFound": {
+    "6": "This app has no refund route.",
+    "8": "This app does not split payments."
+  },
+  "code": {
+    "1": {
+      "file": "app.py",
+      "find": "def buy("
+    },
+    "3": {
+      "file": "app.py",
+      "find": "INSERT INTO downloads"
+    }
+  }
+}
