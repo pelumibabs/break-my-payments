@@ -1,0 +1,80 @@
+// Turns a run into one number, a short summary and payment-report.md.
+import { format } from './money.mjs';
+
+const FIXES = {
+  1: 'Allow one payment per order at a time, and send the provider a key made from the order, not from the click: an `Idempotency-Key` for Stripe, a fixed `reference` for Paystack.',
+  2: 'Retry with the same key as the first attempt. With Paystack, check the reference with Verify Transaction before charging again.',
+  3: 'Save the id of each webhook you handle, in the same transaction as the delivery, and do nothing when it comes again.',
+  4: 'Record what each webhook says and work out the order\'s state from all of it. A refunded order must stay refunded.',
+  5: 'Check the signature on the raw request body before reading it, and answer 401 or 400 if it is missing or wrong.',
+  6: 'Reserve the refund in the database before calling the provider, and send a key made from the thing being refunded.',
+  7: 'Read the price and currency from your own database. Ignore any the browser sends.',
+  8: 'Split in whole smallest units: round every part down, then hand out what is left one unit at a time.',
+};
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const by = (run, status) => run.attacks.filter((a) => a.status === status);
+
+// One entry per currency. Nothing here ever adds two currencies together.
+export function totals(run) {
+  const out = {};
+  for (const { side, amount, currency } of run.attacks.flatMap((a) => a.money)) {
+    const row = out[currency] ??= { overcharged: 0, lost: 0, wrong: 0 };
+    row[side] += amount;
+    row.wrong += amount;
+  }
+  return out;
+}
+const list = (run, key) => Object.entries(totals(run)).filter(([, row]) => row[key]).map(([currency, row]) => format(row[key], currency, run.provider)).join(' and ');
+
+export function headline(run) {
+  const bugs = by(run, 'bug').length, skipped = by(run, 'not tested').length, ran = run.attacks.length - skipped;
+  if (!ran) return 'Nothing was tested.';
+  const wrong = list(run, 'wrong');
+  const tail = skipped ? ` ${count(skipped, 'attack')} ${skipped === 1 ? 'was' : 'were'} not tested.` : '';
+  if (wrong) return `Your checkout got ${wrong} wrong in this run. ${count(bugs, 'bug')} found.${tail}`;
+  if (bugs) return `No money was measured going wrong in this run, but ${count(bugs, 'bug')} ${bugs === 1 ? 'was' : 'were'} found.${tail}`;
+  return skipped ? `No money went wrong in the ${count(ran, 'attack')} that ran. 0 bugs found.${tail}`
+    : `No money went wrong in this run. 0 bugs found. All ${ran} attacks ran.`;
+}
+
+const cost = (attack, run) => attack.money.map((m) => `${format(m.amount, m.currency, run.provider)} ${m.side === 'overcharged' ? 'overcharged' : 'lost'}`).join(', ') || 'no money measured';
+
+export function toText(run) {
+  const lines = [''];
+  for (const a of run.attacks) {
+    const result = a.status === 'bug' ? `BUG  ${cost(a, run)}` : a.status === 'ok' ? 'ok' : `not tested: ${a.reason}`;
+    const place = a.status === 'bug' && a.code?.line ? `   ${a.code.file}:${a.code.line}` : '';
+    lines.push(`  ${a.id}  ${a.name}\n     ${result}${place}`);
+  }
+  lines.push('', headline(run));
+  if (Object.keys(totals(run)).length) lines.push(`  Customers overcharged: ${list(run, 'overcharged') || 'nothing'}`, `  Business lost:         ${list(run, 'lost') || 'nothing'}`);
+  return lines.join('\n');
+}
+
+export function toMarkdown(run) {
+  const out = [`# Payment report: ${run.name}`, `**${headline(run)}**`];
+  if (Object.keys(totals(run)).length) {
+    out.push(['| | Amount |', '|---|---|', `| Customers overcharged | ${list(run, 'overcharged') || 'nothing'} |`, `| Business lost | ${list(run, 'lost') || 'nothing'} |`].join('\n'));
+  }
+  out.push('This was measured with fake money in one run on this machine. It is not an estimate of what happens in production.');
+  if (run.originalChanged) out.push('**Warning: your own database file changed while this ran.** The app was given a copy, so check whether something else was using it.');
+
+  const bugs = by(run, 'bug');
+  if (bugs.length) out.push('## Bugs');
+  for (const a of bugs) {
+    out.push(`### ${a.id}. ${a.name}: ${cost(a, run)}`, `**What happened:** ${a.happened}`);
+    for (const m of a.received ?? []) out.push(`The business received ${format(m.amount, m.currency, run.provider)} instead. That is another currency, so it is not counted in the totals.`);
+    out.push(a.code?.line ? `**Where:** \`${a.code.file}:${a.code.line}\`\n\n\`\`\`\n${a.code.text}\n\`\`\`` : '**Where:** not pinned to a line yet.');
+    out.push(`**Fix:** ${a.code?.fix ?? FIXES[a.id]}`);
+  }
+  const fine = by(run, 'ok'), skipped = by(run, 'not tested');
+  if (fine.length) out.push('## Held up', fine.map((a) => `- **${a.id}. ${a.name}**: ${a.happened}`).join('\n'));
+  if (skipped.length) out.push('## Not tested', skipped.map((a) => `- **${a.id}. ${a.name}**: ${a.reason}`).join('\n'));
+  out.push('## How this was run', [
+    `- Provider: a fake ${run.provider === 'stripe' ? 'Stripe' : 'Paystack'} on this machine, with fake keys.`,
+    `- Outgoing calls blocked by: ${run.isolation?.name ?? 'nothing, so nothing was run'}.${run.isolation?.level === 'node' ? ' This covers Node code but not native add-ons.' : ''}`,
+    '- Every attack started from its own fresh copy of the database, so no loss is counted twice.',
+    '- For attacks 1 and 6 the fake provider answers slowly, so that both requests are always in progress together.',
+  ].join('\n'));
+  return `${out.join('\n\n')}\n`;
+}
