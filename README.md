@@ -1,14 +1,16 @@
 ![Break My Payments finds 8 bugs in the leaky demo shop and shows that 419.02 USD went wrong](docs/leaky-shop.svg)
 
 ```bash
-git clone https://github.com/pelumibabs/skills && cd skills && node demo/run.mjs leaky-shop
+git clone https://github.com/pelumibabs/break-my-payments && cd break-my-payments && node demo/run.mjs leaky-shop
 ```
 
 Needs Node 20 or newer, on macOS or Linux. Linux also needs `iproute2`, and Ubuntu needs [one more step](skills/break-my-payments/references/safety.md#on-linux). Nothing else to install, no account, no real money.
 
 # Break My Payments
 
-A skill for Claude Code and other coding agents. It attacks your own payment code on your own machine with fake money, shows what that cost, then fixes the code and proves the fix. It works with Stripe and Paystack, and your app can be in any language.
+Break My Payments attacks your own Stripe or Paystack checkout, on your own machine, with fake money. It clicks Pay twice, forges webhooks and changes the price in the browser. Then it tells you how much money went wrong, with the file and line, and can fix the code and run the same attacks again to prove it.
+
+It is a skill for Claude Code and other coding agents. Your app can be in any language.
 
 The picture is a real run against `leaky-shop`, a tiny shop with eight payment bugs left in on purpose. Now try the same shop done right:
 
@@ -18,19 +20,34 @@ node demo/run.mjs safe-shop
 
 Add `--provider paystack` to run either one as a Paystack shop.
 
+## What it does on your machine
+
+| | |
+|---|---|
+| **Runs** | Its own Node scripts, a fake payment provider on localhost, and your app, with the start command shown in the plan. Also `sandbox-exec` on macOS or `unshare` and `ip` on Linux, and `sqlite3` or `psql` and `pg_dump` if your app uses them. |
+| **Reads** | Your app's code. Your environment and `.env` files, to look for live keys and the database address. It never prints a key. Your database, to copy it. |
+| **Copies** | Your database, once for the run and again for each attack. Copies of SQLite and JSON files go in a temporary folder. Copies of a Postgres database go on the same local server, with names that start with `bmp_`. All are deleted when the run ends. If you stop a run part-way, some can be left behind. |
+| **Changes** | It writes `payment-report.md` in the folder you run it from, and a few working files in a temporary folder. It changes your code, or adds tests, only after you say yes. It never writes to your real database, and your app is pointed at a copy. |
+| **Sends** | Nothing outside your machine. No tracking, no real payment calls, and your app cannot make any either while it is attacked. |
+
+Three things to know:
+
+- Your coding agent reads your code to find the payment parts, and sends what it reads to its own AI provider, as it does with any task. The scripts here do not.
+- Your app really runs, so it can still do its other local work, such as writing logs or uploads.
+- If you use a `.test` address, your system looks that name up. Unless it is in your hosts file, the lookup can go to your DNS server.
+
 ## Use it on your own app
 
-**1. Install it.** In Claude Code:
+**1. Install it.** In Claude Code 2.1.275 or newer:
 
 ```
-/plugin marketplace add pelumibabs/skills
-/plugin install pelumibabs-skills@pelumibabs
+/plugin install break-my-payments --marketplace pelumibabs/break-my-payments
 ```
 
 Or for Claude Code, Codex, Cursor and others (this installer needs Node 22.20 or newer):
 
 ```bash
-npx skills add pelumibabs/skills --skill break-my-payments
+npx skills add pelumibabs/break-my-payments
 ```
 
 **2. Open your app's folder and ask:**

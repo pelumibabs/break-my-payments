@@ -1,12 +1,12 @@
 {
-  "name": "pelumibabs",
-  "description": "Daniel Babs's skills for developers",
+  "name": "break-my-payments",
+  "description": "Break My Payments, a payment code tester for Stripe and Paystack",
   "owner": { "name": "Daniel Babs" },
   "plugins": [
     {
-      "name": "pelumibabs-skills",
+      "name": "break-my-payments",
       "source": "./",
-      "description": "Skills for developers. Break My Payments attacks your checkout with fake money and shows what it cost."
+      "description": "Attacks your own Stripe or Paystack checkout on your own machine with fake money, shows what went wrong in money, and helps fix it."
     }
   ]
 }

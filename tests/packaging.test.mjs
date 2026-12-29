@@ -24,18 +24,35 @@ test('every link in the docs goes to a file that exists', () => {
     for (const [, link] of fs.readFileSync(page, 'utf8').matchAll(/\]\((?!https?:)([^)#]+)/g)) assert.ok(fs.existsSync(path.join(path.dirname(page), link)), `${path.basename(page)} links to ${link}`);
   }
 });
-test('plugin and marketplace names match the README', () => {
+test('the plugin and its marketplace are both break-my-payments, at the root of this repo', () => {
   const plugin = read('.claude-plugin/plugin.json'), market = read('.claude-plugin/marketplace.json');
-  assert.equal(market.plugins[0].name, plugin.name);
-  assert.ok(fs.readFileSync(path.join(root, 'README.md'), 'utf8').includes(`/plugin install ${plugin.name}@${market.name}`));
+  assert.equal(plugin.name, 'break-my-payments');
+  assert.equal(plugin.displayName, 'Break My Payments');
+  assert.match(plugin.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(plugin.repository, 'https://github.com/pelumibabs/break-my-payments');
+  assert.equal(market.name, plugin.name);
+  assert.deepEqual(market.plugins.map((p) => [p.name, p.source]), [[plugin.name, './']]);
+});
+test('the README gives the real install commands', () => {
+  const lines = fs.readFileSync(path.join(root, 'README.md'), 'utf8').split('\n');
+  for (const line of [
+    'git clone https://github.com/pelumibabs/break-my-payments && cd break-my-payments && node demo/run.mjs leaky-shop',
+    '/plugin install break-my-payments --marketplace pelumibabs/break-my-payments',
+    'npx skills add pelumibabs/break-my-payments',
+  ]) assert.ok(lines.includes(line), line);
 });
 test('the README picture shows the hand-worked total', () => {
   assert.match(fs.readFileSync(path.join(root, 'docs/leaky-shop.svg'), 'utf8'), /419\.02 USD wrong/);
   assert.match(fs.readFileSync(path.join(root, 'docs/leaky-shop.svg'), 'utf8'), /50\.00 NGN/);
 });
+const skip = new Set(['.git', 'node_modules']);
+const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (skip.has(e.name) ? [] : e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+const holding = (pattern) => files(root).filter((file) => pattern.test(fs.readFileSync(file, 'utf8'))).map((file) => path.relative(root, file));
+
 test('no file holds anything that looks like a whole key, not even a fake one', () => {
-  const skip = new Set(['.git', 'node_modules']);
-  const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (skip.has(e.name) ? [] : e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
-  const found = files(root).filter((file) => /\b((sk|rk|pk)_(test|live)|whsec)_\w/.test(fs.readFileSync(file, 'utf8')));
-  assert.deepEqual(found.map((file) => path.relative(root, file)), []);
+  assert.deepEqual(holding(/\b((sk|rk|pk)_(test|live)|whsec)_\w/), []);
+});
+test('the old name of this repo is gone', () => {
+  // The brackets keep this line from finding itself.
+  assert.deepEqual(holding(/pelumibabs[/]skills|pelumibabs-[s]kills|\bcd [s]kills\b/), []);
 });
