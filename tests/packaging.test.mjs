@@ -33,6 +33,14 @@ test('the plugin and its marketplace are both break-my-payments, at the root of 
   assert.equal(market.name, plugin.name);
   assert.deepEqual(market.plugins.map((p) => [p.name, p.source]), [[plugin.name, './']]);
 });
+test('the icon is a square PNG of the size the plugin directory takes', () => {
+  const icon = fs.readFileSync(path.join(root, '.claude-plugin/icon.png'));
+  assert.equal(icon.toString('latin1', 1, 4), 'PNG');
+  const width = icon.readUInt32BE(16), height = icon.readUInt32BE(20);
+  assert.equal(width, height);
+  assert.ok(width >= 512 && width <= 2048, `${width} px`);
+  assert.ok(icon.length < 2_000_000, `${icon.length} bytes`);
+});
 test('the README gives the real install commands', () => {
   const lines = fs.readFileSync(path.join(root, 'README.md'), 'utf8').split('\n');
   for (const line of [
