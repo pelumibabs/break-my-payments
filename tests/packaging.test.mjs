@@ -33,3 +33,9 @@ test('the README picture shows the hand-worked total', () => {
   assert.match(fs.readFileSync(path.join(root, 'docs/leaky-shop.svg'), 'utf8'), /419\.02 USD wrong/);
   assert.match(fs.readFileSync(path.join(root, 'docs/leaky-shop.svg'), 'utf8'), /50\.00 NGN/);
 });
+test('no file holds anything that looks like a whole key, not even a fake one', () => {
+  const skip = new Set(['.git', 'node_modules']);
+  const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (skip.has(e.name) ? [] : e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+  const found = files(root).filter((file) => /\b((sk|rk|pk)_(test|live)|whsec)_\w/.test(fs.readFileSync(file, 'utf8')));
+  assert.deepEqual(found.map((file) => path.relative(root, file)), []);
+});
