@@ -6,7 +6,9 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
+import { SIGNALS } from './cleanup.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 async function forward(from, to) {
@@ -28,7 +30,7 @@ let running = null, watching = false;
 function watchForStop() {
   if (watching) return;
   watching = true;
-  for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, () => (running ? running.kill(name) : process.exit(1)));
+  for (const name of Object.keys(SIGNALS)) process.on(name, () => (running ? running.kill(name) : process.exit(SIGNALS[name])));
 }
 
 // The outside end. Gives back the command that starts the inside end, or null if no database answers.
@@ -46,11 +48,12 @@ export async function openRelay({ hosts, port }) {
   return null;
 }
 
-// Starts a command and gives back its exit code.
+// Starts a command and gives back its exit code. The run inside does its own cleaning up when it is
+// asked to stop, and needs the relay for that, so this end stays open until the run is gone.
 export function runToEnd([command, ...args], options = {}) {
   watchForStop();
   running = spawn(command, args, { stdio: 'inherit', ...options });
-  return new Promise((resolve) => running.on('error', () => resolve(1)).on('close', (status) => resolve(status ?? 1)));
+  return new Promise((resolve) => running.on('error', () => resolve(1)).on('close', (status, signal) => resolve(status ?? 128 + os.constants.signals[signal])));
 }
 
 // The inside end: node relay.mjs <socket> <port> <hosts> <command...>

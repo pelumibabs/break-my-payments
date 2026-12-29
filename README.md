@@ -26,7 +26,7 @@ Add `--provider paystack` to run either one as a Paystack shop.
 |---|---|
 | **Runs** | Its own Node scripts, a fake payment provider on localhost, and your app, with the start command shown in the plan. Also `sandbox-exec` on macOS or `unshare` and `ip` on Linux, and `sqlite3` or `psql` and `pg_dump` if your app uses them. |
 | **Reads** | Your app's code. Your environment and `.env` files, to look for live keys and the database address. It never prints a key. Your database, to copy it. |
-| **Copies** | Your database, once for the run and again for each attack. Copies of SQLite and JSON files go in a temporary folder. Copies of a Postgres database go on the same local server, with names that start with `bmp_`. All are deleted when the run ends. If you stop a run part-way, some can be left behind. |
+| **Copies** | Your database, once for the run and again for each attack. Copies of SQLite and JSON files go in a temporary folder. Copies of a Postgres database go on the same local server, with names that start with `bmp_`. All are deleted when the run ends, also if you stop it part-way. |
 | **Changes** | It writes `payment-report.md` in the folder you run it from, and a few working files in a temporary folder. It changes your code, or adds tests, only after you say yes. It never writes to your real database, and your app is pointed at a copy. |
 | **Sends** | Nothing outside your machine. No tracking, no real payment calls, and your app cannot make any either while it is attacked. |
 
@@ -94,7 +94,9 @@ A refusal means nothing was attacked. These are the usual ones:
 | "an ordinary purchase did not work" | Attacks would prove nothing, so all eight are "not tested". The rest of the message says which request failed. Usually the map has a wrong route or field, or the app needs a product or a login first. Ask the agent to correct the map and show you the new plan. |
 | "the app never reached the local provider" | The app is not using the fake provider's address. [How to point it there](skills/break-my-payments/references/safety.md#if-the-app-has-no-setting-for-the-providers-address). |
 
-**If you stopped a run part-way**, it can leave copies behind, and sometimes the copy of your app still running. Stop that app first. Then, if you use Postgres, list the leftover databases, with your own server's address:
+**If you stop a run part-way**, with Ctrl-C or by closing the terminal, it cleans up after itself. It stops your app and everything your app started, and deletes the copies. An app that does not stop within 3 seconds is forced to. Press Ctrl-C a second time to skip that wait, and a third time to give up on the cleanup. If anything is left, it says what, and how to remove it. If the terminal is gone, it writes that to `payment-cleanup.txt`. A stopped run writes no report, and its exit code is 129, 130 or 143. If the tool itself crashes, it cleans up the same way and exits with 5.
+
+**After `kill -9`, a power cut or a computer crash**, no program can clean up after itself, so look yourself. The copy of your app may still be running: stop it first. If you use Postgres, list the leftover databases, with your own server's address:
 
 ```bash
 psql "postgres://user:password@127.0.0.1:5432/postgres" -Atc "SELECT datname FROM pg_database WHERE datname ~ '^bmp_[0-9]+_[a-z0-9]+_[0-9]+$'"
@@ -145,7 +147,7 @@ The trials also found mistakes in this tool, now fixed: attack 8 did not check p
 ## Work on it
 
 ```bash
-npm test                  # every test, about 20 seconds
+npm test                  # every test, about a minute
 BMP_TEST_POSTGRES=postgres://user:password@127.0.0.1:5432/postgres npm test   # and a run against your local Postgres
 node demo/repeat.mjs 20   # both shops 20 times on each provider: the answer must never change
 ```

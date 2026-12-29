@@ -21,7 +21,7 @@ if (fs.existsSync(path.join(to, 'payments.test.mjs'))) {
   process.exit(2);
 }
 fs.mkdirSync(runner, { recursive: true });
-for (const name of ['app', 'attacks', 'database', 'fake-provider', 'gate', 'isolation', 'map', 'money', 'relay']) fs.copyFileSync(path.join(here, `${name}.mjs`), path.join(runner, `${name}.mjs`));
+for (const name of ['app', 'attacks', 'cleanup', 'database', 'fake-provider', 'gate', 'isolation', 'map', 'money', 'relay']) fs.copyFileSync(path.join(here, `${name}.mjs`), path.join(runner, `${name}.mjs`));
 fs.copyFileSync(path.join(here, 'guard.cjs'), path.join(runner, 'guard.cjs'));
 
 const map = JSON.parse(fs.readFileSync(file, 'utf8'));

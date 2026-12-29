@@ -98,8 +98,9 @@ export async function enterEmptyNetwork({ database } = {}) {
     relay = (allowed && await openRelay(allowed)) ?? [];
   }
   const command = ['unshare', ...NETWORK, ...relay, process.execPath, ...process.execArgv, ...process.argv.slice(1)];
+  // Detached, so that Ctrl-C in a terminal reaches it once, through this program, and not twice.
   // Inside, every program believes it is root. Postgres should still be given the real name.
-  process.exit(await runToEnd(command, { env: { ...process.env, BMP_OUTSIDE_NETWORK: networkId(), PGUSER: process.env.PGUSER || userName() } }));
+  process.exit(await runToEnd(command, { detached: true, env: { ...process.env, BMP_OUTSIDE_NETWORK: networkId(), PGUSER: process.env.PGUSER || userName() } }));
 }
 
 // Tries the block before trusting it. 192.0.2.1 is reserved for documentation, so

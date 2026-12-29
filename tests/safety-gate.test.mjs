@@ -194,9 +194,9 @@ test('JSON: each attack gets its own fresh copy and the original is never writte
   fs.writeFileSync(one.location, '{"orders":[]}');
   const two = await db.fresh();
   assert.deepEqual(two.read({ from: 'orders', count: true }, {}), [2]);
-  assert.equal(db.originalChanged(), false);
+  assert.equal(await db.originalChanged(), false);
   fs.writeFileSync(source, '{}');
-  assert.equal(db.originalChanged(), true);
+  assert.equal(await db.originalChanged(), true);
 });
 test('SQLite: copies without opening the original, and quotes values', { skip: !has('sqlite3') && 'sqlite3 is not installed' }, async (t) => {
   const dir = tmp(t), source = path.join(dir, "it's a shop.db");
@@ -208,7 +208,7 @@ test('SQLite: copies without opening the original, and quotes values', { skip: !
   assert.deepEqual(one.read('SELECT n FROM orders WHERE id = {{orderId}}', { orderId: "' OR 1=1 --" }), []);
   spawnSync('sqlite3', [one.location, 'DELETE FROM orders;']);
   assert.deepEqual((await db.fresh()).read('SELECT COUNT(*) FROM orders', {}), ['2']);
-  assert.equal(db.originalChanged(), false);
+  assert.equal(await db.originalChanged(), false);
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('it')).sort(), before);
 });
 test('Postgres: refuses a server that is not local', async (t) => {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { checkDatabaseHandover, checkKeys, checkTarget } from './gate.mjs';
+import { Cleanup } from './cleanup.mjs';
 import { requireBlock, systemIsolation } from './isolation.mjs';
 import { openDatabase, MissingTool } from './database.mjs';
 import { startProvider } from './fake-provider.mjs';
@@ -38,7 +39,19 @@ export async function safetyGate(map, workdir) {
   return requireBlock(await systemIsolation({ protect, confine: map.confine, workdir }), map);
 }
 
-export async function runAttacks(map, { holdMs = 750, only, say = () => {} } = {}) {
+export async function runAttacks(map, { holdMs = 750, only, say = () => {}, note } = {}) {
+  const cleanup = new Cleanup();
+  let result, failure;
+  cleanup.watch(note);
+  try { result = await attackAll(map, { holdMs, only, say, cleanup }); } catch (err) { failure = err; }
+  // If the run is being stopped, this never comes back: the cleanup ends the program itself.
+  const left = await cleanup.finish();
+  if (left.length) console.error(`This run is over, but some of what it made could not be removed:\n${left.join('\n')}`);
+  if (failure) throw failure;
+  return result;
+}
+
+async function attackAll(map, { holdMs, only, say, cleanup }) {
   const ids = chosen(only);
   // The lines a fix would change, one for each thing that went wrong.
   const places = ({ id, keys = [String(id)] }) => keys.map((key) => ({ key, ...map.code[key] }));
@@ -46,45 +59,42 @@ export async function runAttacks(map, { holdMs = 750, only, say = () => {} } = {
   const none = (reason, more) => finish(ids.map((id) => ({ id, status: 'not tested', reason, money: [] })), more);
 
   const workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'break-my-payments-'));
+  cleanup.add({ what: `folder ${workdir}`, how: `rm -rf '${workdir.replaceAll("'", "'\\''")}'`, undo: () => fs.promises.rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) });
   let databases;
+  const isolation = await safetyGate(map, workdir);
+  const about = { isolation: { name: isolation.name }, confined: Boolean(map.confine) };
+  say(`Safety gate passed. Outgoing calls are blocked by: ${isolation.name}.`);
   try {
-    const isolation = await safetyGate(map, workdir);
-    const about = { isolation: { name: isolation.name }, confined: Boolean(map.confine) };
-    say(`Safety gate passed. Outgoing calls are blocked by: ${isolation.name}.`);
-    try {
-      databases = await openDatabase(map.database, workdir);
-      runSetup(map, isolation, databases.base.location, workdir);
-    } catch (err) {
-      if (err instanceof MissingTool || err instanceof NotTested) return none(err.message, about);
-      throw err;
-    }
-    const lab = new Lab({ map, isolation, databases, workdir, holdMs });
-    try {
-      await lab.ordinaryPurchase();
-    } catch (err) {
-      if (err instanceof NotTested) return none(err.message, about);
-      throw err;
-    }
-    say('An ordinary purchase works. Starting the attacks.');
-
-    const attacks = [];
-    for (const id of ids) {
-      let result;
-      try {
-        if (map.notFound?.[id] && id !== 8) skip(map.notFound[id]);
-        result = await ATTACKS[id](lab);
-      } catch (err) {
-        if (!(err instanceof NotTested)) throw err;
-        result = { status: 'not tested', reason: err.message, money: [] };
-      }
-      attacks.push({ id, ...result });
-      say(`${id}. ${NAMES[id]}: ${result.status}`);
-    }
-    return finish(attacks, { ...about, originalChanged: databases.originalChanged() });
-  } finally {
-    databases?.close();
-    fs.rmSync(workdir, { recursive: true, force: true });
+    databases = await openDatabase(map.database, workdir, cleanup);
+    await runSetup(map, isolation, databases.base.location, workdir, cleanup);
+  } catch (err) {
+    if (err instanceof MissingTool || err instanceof NotTested) return none(err.message, about);
+    throw err;
   }
+  const lab = new Lab({ map, isolation, databases, workdir, holdMs, cleanup });
+  try {
+    await lab.ordinaryPurchase();
+  } catch (err) {
+    if (err instanceof NotTested) return none(err.message, about);
+    throw err;
+  }
+  say('An ordinary purchase works. Starting the attacks.');
+
+  const attacks = [];
+  for (const id of ids) {
+    let result;
+    try {
+      if (map.notFound?.[id] && id !== 8) skip(map.notFound[id]);
+      result = await ATTACKS[id](lab);
+    } catch (err) {
+      if (!(err instanceof NotTested)) throw err;
+      result = { status: 'not tested', reason: err.message, money: [] };
+    }
+    await cleanup.checkpoint();
+    attacks.push({ id, ...result });
+    say(`${id}. ${NAMES[id]}: ${result.status}`);
+  }
+  return finish(attacks, { ...about, originalChanged: await databases.originalChanged() });
 }
 
 // Sets up a clean app, provider and database for each attack.
@@ -96,15 +106,18 @@ class Lab {
   }
 
   async clean(attack) {
+    await this.cleanup.checkpoint();
     const provider = await startProvider({ holdMs: this.holdMs });
+    const closed = this.cleanup.addFirst({ what: `the fake provider on ${provider.url}`, how: 'it ends with this program', undo: () => provider.close() });
     let app;
     try {
       const database = await this.databases.fresh();
-      app = await startApp({ map: this.map, isolation: this.isolation, provider, database, workdir: this.workdir });
+      app = await startApp({ map: this.map, isolation: this.isolation, provider, database, workdir: this.workdir, cleanup: this.cleanup });
       return await attack(new Shop(this, app, provider, database));
     } finally {
       await app?.stop();
       await provider.close();
+      closed();
     }
   }
 

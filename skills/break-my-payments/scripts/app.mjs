@@ -1,5 +1,4 @@
 // Starts the app under attack and talks to it like a browser would.
-import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
 import { childEnv, checkResolvesLocally } from './gate.mjs';
@@ -25,37 +24,46 @@ function settings(map, { port, providerUrl, dbLocation, workdir }) {
 }
 
 // Commands that prepare the database copy, such as migrations. They run under the same block.
-export function runSetup(map, isolation, dbLocation, workdir) {
+export async function runSetup(map, isolation, dbLocation, workdir, cleanup) {
   for (const command of map.app.setup ?? []) {
     const { vars, env } = settings(map, { port: 9, providerUrl: 'http://127.0.0.1:9', dbLocation, workdir });
     const [file, ...args] = isolation.wrap(fill(command, vars));
-    const out = spawnSync(file, args, { cwd: map.dir, env, encoding: 'utf8', timeout: 300_000 });
-    if (out.status !== 0) throw new NotTested(`the setup command "${command.join(' ')}" failed: ${lastLines(out.stderr || out.stdout || String(out.error ?? ''))}`);
+    await cleanup.checkpoint();
+    const { status, said } = await runToEnd(cleanup.startApp(file, args, { cwd: map.dir, env, stdio: ['ignore', 'pipe', 'pipe'] }), 300_000);
+    await cleanup.stopApps();
+    if (status !== 0) throw new NotTested(`the setup command "${command.join(' ')}" failed: ${lastLines(said)}`);
   }
+}
+function runToEnd(child, ms) {
+  return new Promise((resolve) => {
+    let out = '', err = '';
+    const end = (status) => { clearTimeout(timer); resolve({ status, said: err || out }); };
+    const timer = setTimeout(() => { err += '\nit took too long'; end(null); }, ms);
+    child.stdout.on('data', (d) => { out = (out + d).slice(-4000); });
+    child.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+    child.on('error', (error) => { err += error.message; end(null); });
+    // Something it left running may keep the output open, so do not wait for that for long.
+    child.on('exit', (status) => setTimeout(end, 200, status)).on('close', end);
+  });
 }
 const lastLines = (text) => text.trim().split('\n').slice(-3).join(' | ').slice(-400);
 
-export async function startApp({ map, isolation, provider, database, workdir }) {
+export async function startApp({ map, isolation, provider, database, workdir, cleanup }) {
   const port = await freePort();
   const { vars, env } = settings(map, { port, providerUrl: provider.url, dbLocation: database.location, workdir });
   const url = fill(map.app.url ?? 'http://localhost:{{port}}', vars);
   await checkResolvesLocally(url);
   const [file, ...args] = isolation.wrap(fill(map.app.start, vars));
-  const child = spawn(file, args, { cwd: map.dir, env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+  await cleanup.checkpoint();
+  const child = cleanup.startApp(file, args, { cwd: map.dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '', gone = false;
   const keep = (chunk) => { output = (output + chunk).slice(-4000); };
   child.stdout.on('data', keep);
   child.stderr.on('data', keep);
   child.on('error', (err) => { gone = true; keep(err.message); });
-  const ended = new Promise((resolve) => child.on('close', () => { gone = true; resolve(); }));
-  const signal = (name) => { try { process.platform === 'win32' ? child.kill(name) : process.kill(-child.pid, name); } catch { /* already gone */ } };
-  const stop = async () => {
-    if (!child.pid) return;
-    signal('SIGTERM');
-    const timer = setTimeout(() => signal('SIGKILL'), 2000);
-    await ended;
-    clearTimeout(timer);
-  };
+  // Something it started may keep the output open, so do not wait for that for long.
+  child.on('exit', () => setTimeout(() => { gone = true; }, 200)).on('close', () => { gone = true; });
+  const stop = () => cleanup.stopApps();
   const deadline = Date.now() + (map.app.startSeconds ?? 30) * 1000;
   for (;;) {
     if (gone || Date.now() > deadline) { await stop(); throw new NotTested(`the app did not start: ${lastLines(output) || 'no output'}`); }
