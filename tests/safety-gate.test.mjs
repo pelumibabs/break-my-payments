@@ -185,3 +185,16 @@ test('says which database tool is missing instead of guessing', async (t) => {
 test('refuses a database it does not know how to copy', async (t) => {
   await assert.rejects(openDatabase({ type: 'mysql', source: 'x' }, tmp(t)), /Refused/);
 });
+test('refuses a missing or damaged database', { skip: !has('sqlite3') && 'sqlite3 is not installed' }, async (t) => {
+  const dir = tmp(t), source = path.join(dir, 'shop.db');
+  await assert.rejects(openDatabase({ type: 'sqlite', source }, dir), /Refused: .*does not exist/);
+  spawnSync('sqlite3', [source, "CREATE TABLE a(x); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000) INSERT INTO a SELECT hex(randomblob(50)) FROM n;"]);
+  fs.truncateSync(source, 40960); // as if it was copied half-way through a write
+  await assert.rejects(openDatabase({ type: 'sqlite', source }, dir));
+});
+test('Node guard: refuses when the program that serves the app did not load it', { skip: !has('python3') && 'needs python3' }, async (t) => {
+  const { startApp } = await import('../skills/break-my-payments/scripts/app.mjs');
+  const dir = tmp(t);
+  const map = { dir, provider: 'stripe', database: { type: 'json' }, app: { start: ['python3', '-m', 'http.server', '{{port}}', '--bind', '127.0.0.1'] } };
+  await assert.rejects(startApp({ map, isolation: nodeIsolation(dir), provider: { url: 'http://127.0.0.1:9' }, database: { location: 'x' }, workdir: dir }), /Refused: the guard is not loaded/);
+});
