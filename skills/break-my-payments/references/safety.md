@@ -13,14 +13,24 @@ The runner refuses to start, or marks attacks "not tested", unless all of this h
 1. It gets a new environment with only basic settings, fake keys and the address of the fake provider. Keys and proxies in your shell are not passed on.
 2. It runs under a block that refuses every connection leaving the machine, not only those to Stripe and Paystack:
    - macOS: the system's own `sandbox-exec`. It covers every language and every child process.
-   - Linux: an empty network made with `unshare`. The same cover, where the system allows it.
-   - Anything else, such as Windows, or Linux without `unshare`: the run is refused. Only the macOS block has been tested.
+   - Linux: the runner starts itself again in an empty network, made with `unshare` and `ip`. It covers every language and every child process. See [On Linux](#on-linux).
+   - Anything else, such as Windows, or Linux without those two commands: the run is refused.
 3. Before the app starts, a test program tries to connect to a reserved address that belongs to nobody. If it is not refused, nothing is run.
 4. One ordinary purchase must arrive at the fake provider. If it does not, the app was not redirected, and all eight attacks are "not tested".
 
-**The database is a copy.** The file is copied without being opened by a database program, or a Postgres database is copied with `pg_dump`. Every attack starts from its own fresh copy. The app must be told to use the copy, or the run is refused. On macOS the app is also blocked from writing to the original file. If the original changes during a run, the report says so.
+**The database is a copy.** The file is copied without being opened by a database program, or a Postgres database is copied with `pg_dump`. Every attack starts from its own fresh copy. The app must be told to use the copy, or the run is refused. A Postgres server must be on this machine, and a `.test` name for it must point here. On macOS the app is also blocked from writing to the original file. If the original changes during a run, the report says so.
 
-**What this does not cover.** The app can read the files you can read, unless the map sets `confine` (see [map.md](map.md)). Use that for code you did not write. The app can still reach other things on this machine, such as Redis, a queue or a local mail server. If it uses any, start separate ones for the run and point the map at them.
+**What this does not cover.** The app can read the files you can read, unless the map sets `confine` (see [map.md](map.md)). Use that for code you did not write. On macOS the app can still reach other things on this machine, such as Redis, a queue or a local mail server. If it uses any, start separate ones for the run and point the map at them. On Linux it can reach none of them over the network, so an app that needs one will not start or will fail its ordinary purchase. Programs that listen on a Unix socket file can still be reached on both.
+
+## On Linux
+
+**What it needs.** `unshare` (package util-linux, usually there already) and `ip` (package iproute2: `sudo apt install iproute2` on Debian and Ubuntu). If one is missing, the refusal names it.
+
+**Postgres.** Nothing on the machine can be reached from an empty network, not even its own database. So one way through is opened, to the one Postgres address that passed the safety gate, and only if the map uses Postgres. It is a small relay: a port inside the network, a private Unix socket, and a program outside that always connects to that one address. The app cannot choose another.
+
+**Ubuntu 23.10 and newer.** AppArmor stops ordinary programs from setting up such a network, and the runner then refuses and says so. Leave that protection on. Ubuntu's own way to allow one program is an AppArmor profile with the `userns,` rule, described in the [24.04 release notes](https://documentation.ubuntu.com/release-notes/24.04/) under "Unprivileged user namespace restrictions". Here that program is `/usr/bin/unshare`. Only an administrator can add it, and every program on the machine could then use `unshare` the same way, so do this on a virtual machine kept for testing. Do not add it for the user: explain this and let them decide.
+
+**What was tested.** Ubuntu 24.04 with Node 22 and Postgres 16. No other Linux system has been tried.
 
 ## If the app has no setting for the provider's address
 

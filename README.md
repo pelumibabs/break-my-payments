@@ -4,7 +4,7 @@
 git clone https://github.com/pelumibabs/skills && cd skills && node demo/run.mjs leaky-shop
 ```
 
-Needs Node 20 or newer. Nothing to install, no account, no real money.
+Needs Node 20 or newer, on macOS or Linux. Linux also needs `iproute2`, and Ubuntu needs [one more step](skills/break-my-payments/references/safety.md#on-linux). Nothing else to install, no account, no real money.
 
 # Break My Payments
 
@@ -60,17 +60,20 @@ It refuses to run if any of these fail, and each refusal has a test:
 
 - **Only your machine.** localhost, 127.0.0.1, ::1 or a `.test` address.
 - **No live keys.** It looks in your environment and `.env` files, and says where a live key is without showing it.
-- **No calls out.** Your app is started with fake keys under a block that stops every connection leaving your machine: `sandbox-exec` on macOS, an empty network on Linux. The block is tried before each run. If there is none, as on Windows, it refuses to run.
+- **No calls out.** Your app is started with fake keys under a block that stops every connection leaving your machine: `sandbox-exec` on macOS, an empty network on Linux. The block is tried before each run. If there is none, as on Windows, it refuses to run and says what is missing.
 - **A copy of your database.** Each attack gets a fresh copy. Yours is only copied from.
 
-Your app can still reach other things on your machine, such as Redis. [How it works in full](skills/break-my-payments/references/safety.md).
+On macOS your app can still reach other things on your machine, such as Redis. On Linux the only thing it can reach over the network is your local Postgres server, if it uses one. [How it works in full](skills/break-my-payments/references/safety.md).
 
 ## What it cannot do yet
 
 - Databases other than SQLite, Postgres and JSON files. SQLite needs the `sqlite3` command, Postgres needs `psql` and `pg_dump`.
 - Subscriptions, invoices and Stripe Connect transfers.
 - Attacks 1 and 2 when customers pay on Stripe's or Paystack's own page, because the app never sends that charge.
-- **Only macOS has been tested.** The Linux block and the Postgres copy are written but have never been run. Windows is refused.
+- **Tested on macOS and on Ubuntu 24.04 with Node 22.** No other Linux system has been tried. Windows is refused.
+- **Postgres has only been tested on Linux**, with Postgres 16. On macOS it is written but has not been run.
+- **Linux needs `unshare` and `ip`** (`sudo apt install iproute2`). Ubuntu 23.10 and newer also stops ordinary programs from making the network block. The tool then refuses and explains. [What to do about it](skills/break-my-payments/references/safety.md#on-linux).
+- On Linux an app that needs another local service, such as Redis, cannot reach it.
 - Coupons, stock, tax and paying with a saved card. None of the eight attacks looks at them.
 
 ## Tried on two real apps
@@ -100,6 +103,7 @@ The trials also found mistakes in this tool, now fixed: attack 8 did not check p
 
 ```bash
 npm test                  # every test, about 20 seconds
+BMP_TEST_POSTGRES=postgres://user:password@127.0.0.1:5432/postgres npm test   # and a run against your local Postgres
 node demo/repeat.mjs 20   # both shops 20 times on each provider: the answer must never change
 ```
 

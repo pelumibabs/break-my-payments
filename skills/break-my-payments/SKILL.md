@@ -2,7 +2,7 @@
 name: break-my-payments
 description: Attacks the user's own checkout, webhook and refund code on their own machine with fake money, then reports how much money went wrong, with the exact file and line and the fix. Works with Stripe and Paystack in any language. Use when the user says things like "test my checkout", "is my webhook safe", "am I double charging", "can someone pay twice", "check my refunds", "can the price be changed from the browser", or has just written or changed payment, top-up, refund, webhook or split payment code and wants to know if it is right.
 license: MIT
-compatibility: Needs Node 20 or newer. SQLite apps need the sqlite3 command, Postgres apps need psql and pg_dump. macOS, or Linux with unshare (Linux is not tested yet). Refuses to run on Windows.
+compatibility: Needs Node 20 or newer. SQLite apps need the sqlite3 command, Postgres apps need psql and pg_dump. Runs on macOS, and on Linux with unshare and iproute2 (tested on Ubuntu 24.04, where an administrator must first allow unshare in AppArmor). Refuses to run on Windows.
 ---
 
 # Break My Payments
@@ -12,7 +12,7 @@ The scripts are in `${CLAUDE_SKILL_DIR}/scripts`. If that was not filled in, use
 
 ## Rules
 
-- Never show a key. Never ask for a live key. If the safety gate refuses, tell the user why and stop. Do not work around it.
+- Never show a key. Never ask for a live key. If the safety gate refuses, tell the user why and stop. Do not work around it, and never turn off a protection of the system to get past it.
 - Only report amounts the runner measured. Never estimate, never scale to a day or a year, never add two currencies together.
 - "Not tested" is not a pass. Always say which attacks did not run and why.
 - Do not start the attacks before the user has seen the plan and said yes. Do not change their code before they say yes to that.
