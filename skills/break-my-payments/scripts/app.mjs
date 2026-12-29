@@ -1,12 +1,13 @@
 // Starts the app under attack and talks to it like a browser would.
 import net from 'node:net';
 import path from 'node:path';
-import { childEnv, checkResolvesLocally } from './gate.mjs';
+import { childEnv, checkResolvesLocally, hideAll } from './gate.mjs';
 import { guardEnv } from './isolation.mjs';
 import { SECRETS } from './fake-provider.mjs';
 import { fill } from './map.mjs';
 
-export class NotTested extends Error {}
+// The reason often repeats what the app said, and it ends up in the report.
+export class NotTested extends Error { constructor(reason) { super(hideAll(reason)); } }
 
 const freePort = () => new Promise((resolve) => {
   const server = net.createServer().listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); });

@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { hide, hideAll } from './gate.mjs';
 
 export const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 export const CRASHED = 5;
@@ -138,7 +139,7 @@ export class Cleanup {
   left() {
     const pids = this.apps.size ? this.running() : [];
     return [...(pids.length ? [{ what: `processes the app started: ${pids.join(', ')}`, how: `kill -9 ${pids.join(' ')}` }] : []), ...this.things]
-      .map(({ what, how, why }) => `  ${what}${why ? ` (${why})` : ''}\n    To remove it: ${how}`);
+      .map(({ what, how, why }) => `  ${hide(what)}${why ? ` (${hideAll(why)})` : ''}\n    To remove it: ${hide(how)}`);
   }
 
   // The normal end. Returns what could not be removed.
@@ -165,7 +166,7 @@ export class Cleanup {
 const say = (text) => { try { console.error(text); } catch { /* the terminal is gone */ } };
 let stop = null;
 const onSignal = (name) => end(name, SIGNALS[name], `\nStopping (${name}). Cleaning up what this run started.`);
-const onCrash = (err) => { if (!stop) end('crash', CRASHED, `\nThe tool itself failed: ${err?.stack ?? err}\nCleaning up what this run started.`); };
+const onCrash = (err) => { if (!stop) end('crash', CRASHED, `\nThe tool itself failed: ${hideAll(err?.stack ?? err)}\nCleaning up what this run started.`); };
 
 async function end(name, code, message) {
   const runs = [...active];

@@ -2,8 +2,8 @@
 // run.mjs starts nothing until it is given the code of the plan it is about to carry out.
 import { createHash } from 'node:crypto';
 import { NAMES } from './attacks.mjs';
+import { hide } from './gate.mjs';
 
-const hide = (text) => text.replace(/\b(sk|pk|rk|whsec)_\w+/g, '[key hidden]').replace(/(\w+:\/\/[^\s:/@]*):[^\s@]*@/g, '$1:[hidden]@');
 const command = (list) => hide(list.join(' '));
 
 export function makePlan(map, ids, isolation) {

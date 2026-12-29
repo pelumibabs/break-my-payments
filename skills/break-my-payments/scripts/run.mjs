@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { chosen, runAttacks, safetyGate } from './attacks.mjs';
 import { CRASHED } from './cleanup.mjs';
-import { Refusal } from './gate.mjs';
+import { Refusal, hideAll } from './gate.mjs';
 import { enterEmptyNetwork } from './isolation.mjs';
 import { loadMap } from './map.mjs';
 import { makePlan } from './plan.mjs';
@@ -47,7 +47,7 @@ export async function main(args, { askFirst = true } = {}) {
     if (run.attacks.every((a) => a.status === 'not tested')) return 2;
     return run.attacks.some((a) => a.status === 'bug') ? 1 : 0;
   } catch (err) {
-    console.error(err instanceof Refusal ? err.message : `Stopped: ${err.message}`);
+    console.error(err instanceof Refusal ? err.message : `Stopped: ${hideAll(err.message)}`);
     return err instanceof Refusal ? 3 : started ? CRASHED : 2;
   }
 }

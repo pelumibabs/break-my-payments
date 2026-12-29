@@ -7,7 +7,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkTarget, checkResolvesLocally, checkKeys, findLiveKeys, childEnv, checkDatabaseHandover, checkPostgres } from '../skills/break-my-payments/scripts/gate.mjs';
+import { checkTarget, checkResolvesLocally, checkKeys, findLiveKeys, childEnv, checkDatabaseHandover, checkPostgres, hide, hideAll, keepSecret } from '../skills/break-my-payments/scripts/gate.mjs';
 import { canary, guardEnv, requireBlock, systemIsolation, whyNoBlock } from '../skills/break-my-payments/scripts/isolation.mjs';
 import { openDatabase } from '../skills/break-my-payments/scripts/database.mjs';
 import { CALL_PROVIDERS, runIn } from './helpers/network.mjs';
@@ -247,4 +247,14 @@ test('refuses a missing or damaged database', { skip: !has('sqlite3') && 'sqlite
   spawnSync('sqlite3', [source, "CREATE TABLE a(x); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000) INSERT INTO a SELECT hex(randomblob(50)) FROM n;"]);
   fs.truncateSync(source, 40960); // as if it was copied half-way through a write
   await assert.rejects(openDatabase({ type: 'sqlite', source }, dir));
+});
+
+test('masking takes out keys and passwords and leaves a command working', () => {
+  const command = 'psql "postgres://postgres@127.0.0.1:5432/postgres" -c "DROP DATABASE bmp_1_x_0"';
+  keepSecret('postgres'); // the most common local password is also a name
+  assert.equal(hide(command), command);
+  for (const text of ['postgres://u:p@ss@w0rd@localhost/db', 'PGPASSWORD=p@ssw0rd', 'password: "p@ssw0rd"', '{"password":"p@ssw0rd"}']) assert.doesNotMatch(hide(text), /ss@?w0rd/, text);
+  assert.equal(hide('rk_test_' + 'abc and whsec_' + 'def'), '[key hidden] and [key hidden]');
+  keepSecret('p%z');
+  assert.equal(hideAll('invalid percent-encoded token: "p%z"'), 'invalid percent-encoded token: "[hidden]"');
 });

@@ -8,6 +8,28 @@ export class Refusal extends Error {
   constructor(message) { super(`Refused: ${message}`); this.name = 'Refusal'; }
 }
 
+// ---- Nothing this tool says may show a key or a password
+// hide() knows what they look like. It leaves the rest as it was, so a command still works.
+export const hide = (text) => String(text).replace(/\b(sk|pk|rk|whsec)_\w+/g, '[key hidden]')
+  .replace(/(\w+:\/\/[^\s:/@]*):\S*@/g, '$1:[hidden]@')
+  .replace(/\b(\w*(?:password|passwd|pwd))(["']?\s*[:=]\s*)[^\s,;]+/gi, '$1$2[hidden]');
+// hideAll() is for text from elsewhere, such as an error of psql or the app. It also takes out the
+// passwords this run knows, wherever they are. A very short one only counts as a whole word.
+const known = new Set();
+export function keepSecret(value) {
+  if (!value) return;
+  known.add(value);
+  try { known.add(decodeURIComponent(value)); } catch { /* not encoded */ }
+}
+export function hideAll(text) {
+  let out = String(text);
+  for (const secret of [...known].sort((a, b) => b.length - a.length)) {
+    const exact = secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(secret.length < 4 ? `(?<!\\w)${exact}(?!\\w)` : exact, 'g'), '[hidden]');
+  }
+  return hide(out);
+}
+
 // ---- 1. Only this machine
 const LOCAL_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -84,9 +106,13 @@ export function checkDatabaseHandover(map) {
 export const userName = () => { try { return os.userInfo().username; } catch { return process.env.USER ?? ''; } };
 export async function checkPostgres(source, lookup = (host) => dns.lookup(host, { all: true })) {
   let url;
+  keepSecret(String(source).match(/:\/\/[^:@/]*:(.*)@/)?.[1]);
+  keepSecret(process.env.PGPASSWORD);
   try { url = new URL(source); } catch { throw new Refusal('the Postgres address is not a valid postgres:// address.'); }
   if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Refusal('the Postgres address is not a valid postgres:// address.');
   if (!isLocalName(url.hostname)) throw new Refusal('the Postgres server is not on this machine.');
+  keepSecret(url.password);
+  keepSecret(url.searchParams.get('password'));
   // The query can carry another host, so it is dropped along with everything else in it.
   url.search = '';
   url.port ||= '5432';

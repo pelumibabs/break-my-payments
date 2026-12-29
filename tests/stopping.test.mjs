@@ -263,3 +263,60 @@ test('with the terminal gone, what is left is written to a file', async (t) => {
   assert.equal(status, 129);
   assert.match(fs.readFileSync(path.join(it.dir, 'payment-cleanup.txt'), 'utf8'), /DROP DATABASE bmp_1_x_0/);
 });
+
+// ---- no password and no key in anything it says. Made up, and in two pieces so that scanners leave them alone.
+const PASSWORD = 'hunter' + '2@pa%40ss', KEY = 'sk_live_' + 'notarealkey123';
+const LEAKY = `could not reach postgres://me:${PASSWORD}@127.0.0.1:5432/shop with ${KEY}, "hunter2@pa@ss" is wrong, password=${PASSWORD}`;
+const clean = (text) => {
+  assert.doesNotMatch(text, /hunter2|pa%40ss|pa@ss|notarealkey/);
+  assert.match(text, /hidden/);
+};
+const NOT_REMOVED = `const c = new Cleanup(); c.watch(); (await import(${JSON.stringify(path.join(scripts, 'gate.mjs'))})).keepSecret(${JSON.stringify(PASSWORD)});
+  c.add({ what: 'database bmp_1_x_0', how: 'psql "postgres://me@127.0.0.1:5432/postgres" -c "DROP DATABASE bmp_1_x_0"', undo: () => Promise.reject(new Error(${JSON.stringify(LEAKY)})) });
+  setInterval(() => {}, 1000); console.log('ready');`;
+test('no password or key in the cleanup messages, or in payment-cleanup.txt', async (t) => {
+  for (const signal of ['SIGINT', 'SIGHUP']) {
+    const it = unit(t, NOT_REMOVED);
+    await until('ready', 10, () => /ready/.test(it.out()));
+    it.child.kill(signal);
+    const { out } = await it.done;
+    for (const text of signal === 'SIGHUP' ? [out, fs.readFileSync(path.join(it.dir, 'payment-cleanup.txt'), 'utf8')] : [out]) {
+      clean(text);
+      assert.ok(text.includes('psql "postgres://me@127.0.0.1:5432/postgres" -c "DROP DATABASE bmp_1_x_0"'), 'the command still works');
+    }
+  }
+});
+test('no password or key in a crash message', async (t) => {
+  const { status, out } = await unit(t, `${NOT_REMOVED} setTimeout(() => { throw new Error(${JSON.stringify(LEAKY)}); });`).done;
+  assert.equal(status, 5, out);
+  clean(out);
+});
+test('no password or key when the app or a setup command prints its settings and fails', sqlite, async (t) => {
+  const print = ['node', '-e', `console.error(${JSON.stringify(LEAKY.replace(', "hunter2@pa@ss" is wrong', ''))}); process.exit(1)`];
+  for (const app of [{ setup: [['node', '-e', print[2]]] }, { start: print }]) {
+    const it = setUp(t, 'sqlite', { app });
+    const { status, out } = await it.start().done;
+    assert.equal(status, 2, out);
+    clean(out);
+    clean(fs.readFileSync(path.join(it.dir, 'payment-report.md'), 'utf8'));
+    clean(fs.readFileSync(path.join(it.dir, 'run.json'), 'utf8'));
+  }
+});
+test('postgres: no password when the server refuses a removal and repeats the address', { skip: KINDS.postgres || (!new URL(server).password && 'needs an address with a password') }, async (t) => {
+  for (const signal of ['SIGINT', 'SIGHUP']) {
+    const it = setUp(t, 'postgres', { env: { HANG_AT: 'attack' }, shims: { psql: 'case "$*" in *DROP*) echo "ERROR: $*" >&2; exit 1;; esac' } });
+    const run = it.start();
+    await it.atPoint(run);
+    run.child.kill(signal);
+    const { out } = await run.done;
+    const left = databases().filter((d) => out.includes(d) && LEFT.test(d));
+    t.after(() => { for (const name of left) sql(server, `DROP DATABASE IF EXISTS ${name}`); });
+    assert.ok(left.length >= 2, out);
+    const { password } = new URL(server);
+    for (const text of signal === 'SIGHUP' ? [out, fs.readFileSync(path.join(it.dir, 'payment-cleanup.txt'), 'utf8')] : [out]) {
+      assert.ok(!text.includes(password) && !text.includes(decodeURIComponent(password)), 'the password is not shown');
+      assert.match(text, /hidden/);
+      assert.match(text, /DROP DATABASE bmp_/);
+    }
+  }
+});
