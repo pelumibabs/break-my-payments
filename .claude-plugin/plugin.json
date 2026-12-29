@@ -1,0 +1,9 @@
+{
+  "name": "pelumibabs-skills",
+  "displayName": "Daniel's skills",
+  "description": "Skills for developers. Break My Payments attacks your checkout with fake money and shows what it cost.",
+  "author": { "name": "Daniel Babs", "url": "https://github.com/pelumibabs" },
+  "repository": "https://github.com/pelumibabs/skills",
+  "license": "MIT",
+  "keywords": ["payments", "stripe", "paystack", "webhooks", "testing"]
+}

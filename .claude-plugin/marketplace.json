@@ -1,0 +1,12 @@
+{
+  "name": "pelumibabs",
+  "description": "Daniel Babs's skills for developers",
+  "owner": { "name": "Daniel Babs" },
+  "plugins": [
+    {
+      "name": "pelumibabs-skills",
+      "source": "./",
+      "description": "Skills for developers. Break My Payments attacks your checkout with fake money and shows what it cost."
+    }
+  ]
+}

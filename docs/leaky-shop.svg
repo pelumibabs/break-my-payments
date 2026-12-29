@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 464" width="800" height="464" role="img" aria-label="Your checkout got 419.01 USD wrong in this run. 8 bugs found." font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<rect width="800" height="464" rx="10" fill="#0d1117"/>
+<text x="32" y="44" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">$ node demo/run.mjs leaky-shop</text>
+<text x="32" y="92" fill="#ff7b72" font-size="21" font-weight="700" text-anchor="start">Your checkout got 419.01 USD wrong in this run.</text>
+<text x="32" y="120" fill="#c9d1d9" font-size="16" font-weight="400" text-anchor="start">8 bugs found.</text>
+<text x="32" y="164" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">1</text>
+<text x="60" y="164" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Two clicks on Pay</text>
+<text x="330" y="164" fill="#79c0ff" font-size="15" font-weight="400" text-anchor="start">server.mjs:23</text>
+<text x="604" y="164" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">50.00 USD</text>
+<text x="624" y="164" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">overcharged</text>
+<text x="32" y="192" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">2</text>
+<text x="60" y="192" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Lost reply, then a retry</text>
+<text x="330" y="192" fill="#79c0ff" font-size="15" font-weight="400" text-anchor="start">payments.mjs:44</text>
+<text x="604" y="192" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">50.00 USD</text>
+<text x="624" y="192" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">overcharged</text>
+<text x="32" y="220" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">3</text>
+<text x="60" y="220" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Same webhook three times</text>
+<text x="330" y="220" fill="#79c0ff" font-size="15" font-weight="400" text-anchor="start">server.mjs:45</text>
+<text x="604" y="220" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">100.00 USD</text>
+<text x="624" y="220" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">lost</text>
+<text x="32" y="248" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">4</text>
+<text x="60" y="248" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Webhooks in the wrong order</text>
+<text x="330" y="248" fill="#79c0ff" font-size="15" font-weight="400" text-anchor="start">server.mjs:44</text>
+<text x="604" y="248" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">50.00 USD</text>
+<text x="624" y="248" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">lost</text>
+<text x="32" y="276" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">5</text>
+<text x="60" y="276" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Forged webhook</text>
+<text x="330" y="276" fill="#79c0ff" font-size="15" font-weight="400" text-anchor="start">server.mjs:40</text>
+<text x="604" y="276" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">50.00 USD</text>
+<text x="624" y="276" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">lost</text>
+<text x="32" y="304" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">6</text>
+<text x="60" y="304" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Two refunds at once</text>
+<text x="330" y="304" fill="#79c0ff" font-size="15" font-weight="400" text-anchor="start">server.mjs:34</text>
+<text x="604" y="304" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">20.00 USD</text>
+<text x="624" y="304" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">lost</text>
+<text x="32" y="332" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">7</text>
+<text x="60" y="332" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Browser changes the price</text>
+<text x="330" y="332" fill="#79c0ff" font-size="15" font-weight="400" text-anchor="start">server.mjs:19</text>
+<text x="604" y="332" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">99.00 USD</text>
+<text x="624" y="332" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">lost</text>
+<text x="32" y="360" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">8</text>
+<text x="60" y="360" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Uneven split</text>
+<text x="330" y="360" fill="#79c0ff" font-size="15" font-weight="400" text-anchor="start">server.mjs:46</text>
+<text x="604" y="360" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">0.01 USD</text>
+<text x="624" y="360" fill="#8b949e" font-size="15" font-weight="400" text-anchor="start">lost</text>
+<line x1="32" x2="768" y1="378" y2="378" stroke="#30363d"/>
+<text x="32" y="406" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Customers overcharged</text>
+<text x="604" y="406" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">100.00 USD</text>
+<text x="32" y="434" fill="#c9d1d9" font-size="15" font-weight="400" text-anchor="start">Business lost</text>
+<text x="604" y="434" fill="#c9d1d9" font-size="15" font-weight="700" text-anchor="end">319.01 USD</text>
+</svg>
