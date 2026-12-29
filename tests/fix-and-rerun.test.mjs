@@ -62,7 +62,7 @@ test('leaves one regression test per bug: they fail on the bug and pass on the f
   const dir = shopCopy(t);
   const left = await node([path.join(scripts, 'leave-tests.mjs'), 'map.json', '--bugs', '5,8', '--to', 'shop/tests/payments'], dir);
   assert.equal(left.status, 0, left.out);
-  const run = () => node(['--test', 'tests/payments/payments.test.mjs'], path.join(dir, 'shop'));
+  const run = () => node(['--test', '--test-reporter=tap', 'tests/payments/payments.test.mjs'], path.join(dir, 'shop'));
   const buggy = await run();
   assert.match(buggy.out, /# pass 0\n# fail 2/, buggy.out);
   useSafeCode(dir);

@@ -16,6 +16,21 @@ test('a Python app with SQLite, cookies and forms: finds its two bugs and says w
     for (const a of run.attacks.filter((x) => x.status === 'not tested')) assert.ok(a.reason, `attack ${a.id} gives a reason`);
   });
 
+test('a shop that hides a failed payment behind a redirect: the customer tries again and pays twice',
+  { skip: ['python3', 'sqlite3'].some((c) => spawnSync(c, ['--version']).status !== 0) && 'needs python3 and sqlite3' }, async (t) => {
+    const map = JSON.parse(fs.readFileSync(path.join(root, 'tests/fixtures/python-shop/payment-map.json'), 'utf8'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redirect-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    map.dir = path.join(root, 'tests/fixtures/python-shop');
+    map.app.env.NO_WEBHOOK = '1';
+    delete map.webhook;
+    fs.writeFileSync(path.join(dir, 'map.json'), JSON.stringify(map));
+    const found = brief(await attack(path.join(dir, 'map.json')));
+    assert.equal(found[1], 'overcharged 1299 gbp');
+    assert.equal(found[2], 'overcharged 1299 gbp');
+    assert.equal(found[3], 'not tested');
+  });
+
 // ---- when the run must not go ahead
 function changedMap(t, change) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'map-'));

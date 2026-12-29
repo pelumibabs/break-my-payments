@@ -1,9 +1,12 @@
 # A bookshop in Python with SQLite. It checks webhook signatures and sets its own
 # price, but a double click pays twice and a repeated webhook delivers again.
+# With NO_WEBHOOK=1 it delivers straight after the charge, and answers a failed
+# payment with a redirect and "please try again", as many real shops do.
 import hashlib, hmac, json, os, re, secrets, sqlite3, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PRICE = 1299
+NO_WEBHOOK = os.environ.get("NO_WEBHOOK")
 SESSIONS = {}
 
 def db():
@@ -24,6 +27,8 @@ def buy():
                                             "payment_method": "pm_card_visa", "metadata[order]": order_id})
     with db() as con:
         con.execute("UPDATE orders SET intent=? WHERE id=?", (intent["id"], order_id))
+        if NO_WEBHOOK:
+            con.execute("INSERT INTO downloads VALUES(?)", (order_id,))
     return order_id
 
 def signed(raw, header):
@@ -59,6 +64,8 @@ class App(BaseHTTPRequestHandler):
             try:
                 return self.reply(302, headers={"Location": f"/orders/{buy()}"})
             except Exception:
+                if NO_WEBHOOK:
+                    return self.reply(302, headers={"Location": "/?message=please+try+again"})
                 return self.reply(500, "payment failed")
         if not signed(raw, self.headers.get("Stripe-Signature")):
             return self.reply(400, "bad signature")

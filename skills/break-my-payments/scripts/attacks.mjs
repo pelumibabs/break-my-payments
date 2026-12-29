@@ -200,7 +200,7 @@ const ATTACKS = {
       await shop.order();
       shop.provider.hold(2);
       const pay = lab.map.flow.pay;
-      const replies = await Promise.all([shop.customer.send(pay), shop.customer.send(pay)]);
+      const replies = await Promise.all([shop.customer.attempt(pay), shop.customer.attempt(pay)]);
       return chargedOnce(lab, shop, 'Two clicks on Pay', replies);
     });
   },
@@ -210,12 +210,14 @@ const ATTACKS = {
     return lab.clean(async (shop) => {
       await shop.order();
       shop.provider.dropNextReply();
-      const replies = [await shop.customer.send(lab.map.flow.pay)];
-      // The app showed an error, so the customer presses Pay again.
-      while (!replies.at(-1).ok && replies.length < 3) replies.push(await shop.customer.send(lab.map.flow.pay));
+      const { pay } = lab.map.flow;
+      const replies = [await shop.customer.attempt(pay)];
+      // The app showed an error, or sent the customer away with nothing, so they press Pay again.
+      const failed = () => !replies.at(-1).ok || (!lab.map.webhook && lab.normal.unit && shop.look().fulfilled === 0);
+      while (failed() && replies.length < 3) replies.push(await shop.customer.attempt(pay));
       const result = chargedOnce(lab, shop, 'The first charge went through but its reply was lost. The retry', replies);
-      if (result.status === 'bug' || !lab.normal.unit || !lab.map.webhook) return result;
-      await shop.deliver(shop.paidEvents());
+      if (result.status === 'bug' || !lab.normal.unit) return result;
+      if (lab.map.webhook) await shop.deliver(shop.paidEvents());
       if (shop.look().fulfilled !== 0) return result;
       return bug(`The customer was charged ${lab.show(lab.price.amount)}, the reply was lost, and the order was never delivered.`, [{ side: 'overcharged', amount: lab.price.amount, currency: lab.price.currency }]);
     });

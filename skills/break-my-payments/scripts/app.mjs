@@ -114,6 +114,15 @@ export class Customer {
     }
   }
 
+  // Like send, but a reply without the values it should carry counts as a failure too.
+  // Some apps answer a failed payment with a redirect instead of an error.
+  async attempt(step) {
+    try { return await this.send(step); } catch (err) {
+      if (!(err instanceof NotTested)) throw err;
+      return { ok: false, status: 'a reply without an order', text: err.message };
+    }
+  }
+
   async must(step) {
     const reply = await this.send(step);
     if (!reply.ok) throw Object.assign(new NotTested(`${reply.label} answered ${reply.status || 'nothing'}: ${reply.text.trim().slice(0, 200)}`), { step });
