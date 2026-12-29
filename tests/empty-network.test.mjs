@@ -18,7 +18,7 @@ const tmp = (t) => {
 };
 const service = async (t, answer, host = '127.0.0.1') => {
   const server = net.createServer((s) => { s.on('error', () => {}); s.end(answer); }).listen(0, host);
-  await new Promise((r) => server.once('listening', r));
+  await new Promise((resolve, reject) => server.once('listening', resolve).once('error', reject));
   t.after(() => server.close());
   return server.address().port;
 };
@@ -62,7 +62,10 @@ test('only the database gets through: not its neighbours, not this machine\'s ow
   assert.equal(run.status, 7, 'the exit code comes through');
 });
 test('localhost finds a database on either loopback address', { skip }, async (t) => {
-  const db = await service(t, 'the database', '::1').catch(() => null);
+  const db = await service(t, 'the database', '::1').catch((err) => {
+    if (['EAFNOSUPPORT', 'EADDRNOTAVAIL'].includes(err.code)) return null; // IPv6 is missing, or turned off
+    throw err;
+  });
   if (!db) return t.skip('no IPv6 here');
   assert.deepEqual((await probe(t, postgres(`postgres://localhost:${db}/shop`), [['localhost', db]])).answers, ['the database']);
 });

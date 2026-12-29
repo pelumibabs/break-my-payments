@@ -51,6 +51,9 @@ test('Postgres: attacks an app on copies of its database, while everywhere else 
 
   assert.equal(sql(shop, 'SELECT count(*), min(status) FROM orders'), '1|mine', 'the original is untouched');
   assert.equal(sql(server, "SELECT count(*) FROM pg_database WHERE datname LIKE 'bmp\\_%'"), '0', 'no copies are left behind');
-  assert.match(out, /copies of postgres:\/\/[^:]+:\[hidden\]@/, 'the password is not printed');
-  assert.ok(!out.includes(`:${new URL(server).password}@`), 'the password is not printed');
+  const { password } = new URL(server);
+  if (password) {
+    assert.match(out, /copies of postgres(ql)?:\/\/[^:]*:\[hidden\]@/, 'the password is hidden');
+    assert.ok(!out.includes(`:${password}@`), 'the password is not printed');
+  }
 });
