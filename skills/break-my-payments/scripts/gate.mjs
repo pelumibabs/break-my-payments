@@ -1,0 +1,80 @@
+// The safety gate. Everything here either allows the run or throws a Refusal.
+import dns from 'node:dns/promises';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export class Refusal extends Error {
+  constructor(message) { super(`Refused: ${message}`); this.name = 'Refusal'; }
+}
+
+// ---- 1. Only this machine
+const LOCAL_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+export function checkTarget(address) {
+  let url;
+  try { url = new URL(address); } catch { throw new Refusal('the target is not a web address.'); }
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Refusal('the target must be an http address.');
+  if (!isLocalName(url.hostname)) {
+    throw new Refusal(`${url.hostname} is not this machine. Only localhost, 127.0.0.1, ::1 and .test addresses are allowed.`);
+  }
+  return url;
+}
+export const isLocalName = (host) => LOCAL_NAMES.has(host.toLowerCase()) || /^[a-z0-9-]+(\.[a-z0-9-]+)*\.test$/i.test(host);
+
+// A .test name can be pointed anywhere by a hosts file, so look where it goes.
+export async function checkResolvesLocally(address, lookup = (host) => dns.lookup(host, { all: true })) {
+  const { hostname } = checkTarget(address);
+  if (LOCAL_NAMES.has(hostname)) return;
+  const found = await lookup(hostname).catch(() => []);
+  if (!found.length) throw new Refusal(`${hostname} does not resolve to this machine.`);
+  for (const { address: ip } of found) {
+    if (ip !== '127.0.0.1' && ip !== '::1') throw new Refusal(`${hostname} points to another machine.`);
+  }
+}
+
+// ---- 2. No live keys. Reports where a key is, never what it is.
+const LIVE_KEY = /\b(sk|rk|pk)_live_[A-Za-z0-9]+/;
+const SKIP_FOLDERS = new Set(['node_modules', '.git', 'vendor', 'venv', '.venv', '__pycache__']);
+
+function* envFiles(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) { if (!SKIP_FOLDERS.has(entry.name)) yield* envFiles(full); }
+    else if (/^\.env/.test(entry.name) || /\.env$/.test(entry.name)) yield full;
+  }
+}
+const safeName = (text) => (/^\w+$/.test(text) && !LIVE_KEY.test(text) ? text : 'no name');
+
+export function findLiveKeys({ env, dir }) {
+  const found = [];
+  for (const [name, value] of Object.entries(env)) {
+    if (LIVE_KEY.test(value)) found.push(`${safeName(name)} in the environment`);
+  }
+  for (const file of envFiles(dir)) {
+    fs.readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+      if (!LIVE_KEY.test(line)) return;
+      const name = safeName(line.split('=')[0].replace(/^\s*(export\s+)?/, '').trim());
+      found.push(`${path.relative(dir, file)} line ${i + 1} (${name})`);
+    });
+  }
+  return found;
+}
+export function checkKeys(where) {
+  const found = findLiveKeys(where);
+  if (found.length) throw new Refusal(`live payment keys found.\n  ${found.join('\n  ')}\nMove them out of this project, then run again.`);
+}
+
+// ---- 3. The app gets a short list of harmless settings plus what the run gives it.
+// Your own keys, proxies and database address are not on the list.
+const KEEP = ['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'APPDATA', 'LOCALAPPDATA', 'JAVA_HOME', 'GOPATH'];
+export function childEnv(env, extra = {}) {
+  const kept = Object.fromEntries(KEEP.filter((name) => env[name]).map((name) => [name, env[name]]));
+  return { ...kept, ...extra };
+}
+
+// ---- 4. The app must be told to use the copy of the database.
+export function checkDatabaseHandover(map) {
+  if (!JSON.stringify([map.app.env ?? {}, map.app.start]).includes('{{db}}')) {
+    throw new Refusal('the app is not told to use the database copy. Put {{db}} in app.env or app.start.');
+  }
+}
