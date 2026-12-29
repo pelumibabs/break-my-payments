@@ -20,9 +20,9 @@ export async function main(args, { askFirst = true } = {}) {
     provider: { type: 'string' }, only: { type: 'string' }, report: { type: 'string', default: 'payment-report.md' }, save: { type: 'string' }, compare: { type: 'string' }, confirm: { type: 'string' },
   } });
   if (!file) { console.error('Usage: node run.mjs <map.json> [--confirm code] [--provider stripe|paystack] [--only 1,3] [--report file] [--save file] [--compare earlier-save]'); return 2; }
-  enterEmptyNetwork();
   try {
     const map = loadMap(file, values);
+    await enterEmptyNetwork(map); // Linux: this starts the command again, inside
     const before = values.compare && JSON.parse(fs.readFileSync(values.compare, 'utf8'));
     const only = values.only?.split(',').map(Number);
     const plan = makePlan(map, chosen(only), await safetyGate(map, os.tmpdir()));

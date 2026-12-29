@@ -1,0 +1,24 @@
+{
+  "name": "postgres-shop",
+  "dir": ".",
+  "provider": "stripe",
+  "app": {
+    "start": ["node", "server.mjs"],
+    "env": {
+      "PORT": "{{port}}", "DATABASE_URL": "{{db}}", "STRIPE_API_BASE": "{{provider}}",
+      "STRIPE_SECRET_KEY": "{{secretKey}}", "STRIPE_WEBHOOK_SECRET": "{{webhookSecret}}"
+    }
+  },
+  "database": { "type": "postgres", "source": "env:SHOP_DATABASE" },
+  "price": { "amount": 1500, "currency": "eur" },
+  "flow": {
+    "order": [{ "method": "POST", "path": "/orders", "json": {}, "save": { "orderId": { "json": "id" } } }],
+    "pay": { "method": "POST", "path": "/orders/{{orderId}}/pay", "json": {} }
+  },
+  "webhook": { "path": "/webhook", "paid": ["payment_intent.succeeded"], "refunded": [] },
+  "read": {
+    "state": "SELECT status FROM orders WHERE id = {{orderId}}",
+    "fulfilments": "SELECT COUNT(*) FROM shipped WHERE order_id = {{orderId}}"
+  },
+  "notFound": { "4": "This app does not handle refund events.", "6": "This app has no refund route.", "8": "This app does not split payments." }
+}

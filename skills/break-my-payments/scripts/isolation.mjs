@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Refusal, childEnv } from './gate.mjs';
+import { Refusal, checkPostgres, childEnv, userName } from './gate.mjs';
+import { openRelay, runToEnd } from './relay.mjs';
 
 const GUARD = fileURLToPath(new URL('./guard.cjs', import.meta.url));
 
@@ -52,21 +53,53 @@ export async function systemIsolation({ protect = [], confine, workdir, platform
       '(allow network-outbound (remote ip "localhost:*"))',
       '(allow network-outbound (remote unix-socket (path-regex #"/\\.s\\.PGSQL\\.[0-9]+$")))', ...(confine ? confineRules(confine, workdir) : []), ...files].join('\n');
     isolation = { name: 'macOS sandbox', wrap: (command) => ['/usr/bin/sandbox-exec', '-p', profile, ...command] };
-  } else if (platform === 'linux' && !confine && inEmptyNetwork()) {
+  } else if (platform === 'linux' && !confine && inOwnNetwork()) {
     isolation = { name: 'Linux empty network', wrap: (command) => command };
   }
   return isolation && (await canary(isolation)).blocked ? isolation : null;
 }
-const inEmptyNetwork = () => Object.values(os.networkInterfaces()).flat().every((n) => n.internal);
 
-// Linux only: starts this same command again in a network that contains nothing but localhost.
-export function enterEmptyNetwork() {
-  if (process.platform !== 'linux' || process.env.BMP_RESTARTED || inEmptyNetwork()) return;
-  const restart = ['-rn', 'sh', '-c', 'ip link set lo up && exec "$@"', 'sh'];
-  if (spawnSync('unshare', [...restart, 'true']).status !== 0) return;
-  const { status } = spawnSync('unshare', [...restart, process.execPath, ...process.argv.slice(1)],
-    { stdio: 'inherit', env: { ...process.env, BMP_RESTARTED: '1' } });
-  process.exit(status ?? 1);
+// ---- Linux: a network that contains nothing but localhost
+const NETWORK = ['-rn', 'sh', '-c', 'ip link set lo up && exec "$@"', 'sh'];
+const networkId = () => { try { return fs.readlinkSync('/proc/self/ns/net'); } catch { return ''; } };
+// Looking empty is not enough: a laptop with its wifi off looks empty too, until it is back on.
+const inOwnNetwork = () => Boolean(process.env.BMP_OUTSIDE_NETWORK) && networkId() !== process.env.BMP_OUTSIDE_NETWORK
+  && Object.values(os.networkInterfaces()).flat().every((n) => n.internal);
+
+const runTool = (command, args) => spawnSync(command, args, { encoding: 'utf8' });
+const readFile = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+const install = (command, name) => `the ${command} command is missing. It is in the ${name} package. On Debian and Ubuntu: sudo apt install ${name}`;
+
+function whyNoNetwork(run = runTool, read = readFile) {
+  if (run('unshare', ['--version']).error) return install('unshare', 'util-linux');
+  if (run('ip', ['-V']).error) return install('ip', 'iproute2');
+  const tried = run('unshare', [...NETWORK, 'sh', '-c', ':']);
+  if (tried.status === 0) return null;
+  const said = (tried.stderr ?? '').trim().split('\n').pop() || 'no reason given';
+  // Ubuntu lets programs without an AppArmor profile make the network, but not set it up.
+  if (read('/proc/sys/kernel/apparmor_restrict_unprivileged_userns').trim() === '1' && read('/proc/self/attr/current').trim() === 'unconfined') {
+    return `AppArmor, a protection in Ubuntu, stops ordinary programs from setting up a separate network, and this tool needs one (${said}). `
+      + 'Leave that protection on. Ubuntu\'s own way to allow one program is an AppArmor profile, here for /usr/bin/unshare, and only an administrator can add it. '
+      + 'Every program on the machine could then use unshare like this, so a virtual machine kept for testing is the best place for it. '
+      + 'Ubuntu explains it under "Unprivileged user namespace restrictions": https://documentation.ubuntu.com/release-notes/24.04/';
+  }
+  return `this system did not allow a separate network to be made (${said}). Containers often forbid it.`;
+}
+
+// Starts this same command again inside such a network. If the app uses Postgres, the one
+// address that passes the safety gate can still be reached. If the network cannot be made,
+// this returns, and the safety gate then refuses the run and says why.
+export async function enterEmptyNetwork({ database } = {}) {
+  if (process.platform !== 'linux' || inOwnNetwork() || whyNoNetwork()) return;
+  let relay = [];
+  if (database?.type === 'postgres') {
+    // A refused address is not reported here: the run inside refuses it again, with the reason.
+    const allowed = await checkPostgres(database.source).catch(() => null);
+    relay = (allowed && await openRelay(allowed)) ?? [];
+  }
+  const command = ['unshare', ...NETWORK, ...relay, process.execPath, ...process.execArgv, ...process.argv.slice(1)];
+  // Inside, every program believes it is root. Postgres should still be given the real name.
+  process.exit(await runToEnd(command, { env: { ...process.env, BMP_OUTSIDE_NETWORK: networkId(), PGUSER: process.env.PGUSER || userName() } }));
 }
 
 // Tries the block before trusting it. 192.0.2.1 is reserved for documentation, so
@@ -92,7 +125,12 @@ export async function canary(isolation) {
   return { blocked: refusals.includes(outside) && inside === 'connected', outside, inside };
 }
 
-export async function requireBlock(isolation) {
+export function whyNoBlock({ platform = process.platform, confine, run, read } = {}) {
+  if (platform === 'linux' && confine) return 'the map sets "confine", which only works on macOS. Nothing here would keep the app out of your other files.';
+  const reason = platform === 'linux' && !inOwnNetwork() && whyNoNetwork(run, read);
+  return `nothing on this machine can block the app's network access, so it could reach a real payment provider.${reason ? `\nThe reason: ${reason}` : ' This needs macOS with sandbox-exec, or Linux with unshare and ip.'}`;
+}
+export async function requireBlock(isolation, { confine } = {}) {
   if (isolation && (await canary(isolation)).blocked) return isolation;
-  throw new Refusal('nothing on this machine can block the app\'s network access, so it could reach a real payment provider. This needs macOS with sandbox-exec, or Linux with unshare. Nothing was run.');
+  throw new Refusal(`${whyNoBlock({ confine })}\nNothing was run.`);
 }

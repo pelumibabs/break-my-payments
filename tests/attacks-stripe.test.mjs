@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { enterEmptyNetwork } from '../skills/break-my-payments/scripts/isolation.mjs';
 import { ALL_OK, LEAKY, attack, brief, demo } from './helpers/attack.mjs';
+
+await enterEmptyNetwork(); // the attacks only run behind the block
 
 test('leaky-shop on stripe: all eight bugs, each with the right amount', async () => {
   const run = await attack(demo('leaky-shop'), { provider: 'stripe' });

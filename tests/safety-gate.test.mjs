@@ -7,9 +7,10 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkTarget, checkResolvesLocally, checkKeys, findLiveKeys, childEnv, checkDatabaseHandover } from '../skills/break-my-payments/scripts/gate.mjs';
-import { canary, guardEnv, requireBlock, systemIsolation } from '../skills/break-my-payments/scripts/isolation.mjs';
+import { checkTarget, checkResolvesLocally, checkKeys, findLiveKeys, childEnv, checkDatabaseHandover, checkPostgres } from '../skills/break-my-payments/scripts/gate.mjs';
+import { canary, guardEnv, requireBlock, systemIsolation, whyNoBlock } from '../skills/break-my-payments/scripts/isolation.mjs';
 import { openDatabase } from '../skills/break-my-payments/scripts/database.mjs';
+import { CALL_PROVIDERS, runIn } from './helpers/network.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const tmp = (t) => {
@@ -19,8 +20,10 @@ const tmp = (t) => {
 };
 const nodeIsolation = (dir, providerUrl) => ({ wrap: (cmd) => cmd, env: guardEnv(dir, providerUrl) });
 const has = (cmd) => spawnSync(cmd, ['--version']).status === 0;
-// Put together here so this file never contains something that looks like a real key.
+// Fake keys, made up for these tests. Put together here so that this file never contains
+// something that looks like a real key, to a person or to a secret scanner.
 const liveKey = (kind) => [kind, 'live', 'a1B2c3D4e5F6g7H8'].join('_');
+const testKey = (rest) => ['sk', 'test', rest].join('_');
 
 // ---- targets
 for (const url of ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000', 'http://shop.test:3000', 'http://LOCALHOST']) {
@@ -53,7 +56,7 @@ test('finds live keys in .env files at any depth, with file and line, and does n
   const dir = tmp(t);
   fs.mkdirSync(path.join(dir, 'apps/api'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'node_modules/x'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.env'), 'PORT=1\nSTRIPE_SECRET_KEY=sk_test_abc\n');
+  fs.writeFileSync(path.join(dir, '.env'), `PORT=1\nSTRIPE_SECRET_KEY=${testKey('abc')}\n`);
   fs.writeFileSync(path.join(dir, 'apps/api/.env.production'), `A=1\nexport PAYSTACK_SECRET_KEY="${liveKey('sk')}"\n`);
   fs.writeFileSync(path.join(dir, 'prod.env'), `# ${liveKey('sk')}\n`);
   fs.writeFileSync(path.join(dir, 'node_modules/x/.env'), `K=${liveKey('sk')}\n`);
@@ -63,43 +66,16 @@ test('finds live keys in .env files at any depth, with file and line, and does n
   assert.ok(!JSON.stringify(found).includes('a1B2c3D4'));
 });
 test('test keys are allowed', (t) => {
-  assert.doesNotThrow(() => checkKeys({ env: { STRIPE_SECRET_KEY: 'sk_test_abc123' }, dir: tmp(t) }));
+  assert.doesNotThrow(() => checkKeys({ env: { STRIPE_SECRET_KEY: testKey('abc123') }, dir: tmp(t) }));
 });
 test('the app is started without the keys, proxies or database address in your shell', () => {
-  const env = childEnv({ PATH: '/bin', HOME: '/h', STRIPE_SECRET_KEY: 'sk_test_mine', DATABASE_URL: 'postgres://x', HTTPS_PROXY: 'http://p' }, { A: 'b' });
+  const env = childEnv({ PATH: '/bin', HOME: '/h', STRIPE_SECRET_KEY: testKey('mine'), DATABASE_URL: 'postgres://x', HTTPS_PROXY: 'http://p' }, { A: 'b' });
   assert.equal(env.PATH, '/bin');
   assert.equal(env.A, 'b');
   for (const name of ['STRIPE_SECRET_KEY', 'DATABASE_URL', 'HTTPS_PROXY']) assert.equal(env[name], undefined);
 });
 
 // ---- outgoing calls
-const CALL_PROVIDERS = `
-  const results = [];
-  for (const url of ['https://api.stripe.com/', 'https://api.paystack.co/']) {
-    try { await fetch(url, { signal: AbortSignal.timeout(4000) }); results.push('REACHED'); }
-    catch (err) { results.push(err.name === 'TimeoutError' ? 'timeout' : 'blocked'); }
-  }
-  console.log(results.join());`;
-function runIn(isolation, command, args) {
-  const [cmd, ...rest] = isolation.wrap([command, ...args]);
-  return spawnSync(cmd, rest, { encoding: 'utf8', timeout: 15000, env: childEnv(process.env, isolation.env ?? {}) });
-}
-const system = await systemIsolation();
-const noSystem = !system && 'this machine has no system-level network block';
-test('system block: a Node app cannot reach Stripe or Paystack', { skip: noSystem }, () => {
-  const out = runIn(system, process.execPath, ['--input-type=module', '-e', CALL_PROVIDERS]);
-  assert.equal(out.stdout.trim(), 'blocked,blocked', out.stderr);
-});
-test('system block: a program that is not Node cannot reach Stripe or Paystack', { skip: noSystem || (!has('curl') && 'no curl') }, () => {
-  for (const url of ['https://api.stripe.com/', 'https://api.paystack.co/', 'https://192.0.2.1/']) {
-    const out = runIn(system, 'curl', ['-sS', '-m', '5', '-o', os.devNull, url]);
-    assert.ok([6, 7].includes(out.status), `curl exit ${out.status}: ${out.stderr}`); // could not resolve, or could not connect
-  }
-});
-test('system block: child processes are blocked too', { skip: noSystem }, () => {
-  const out = runIn(system, 'sh', ['-c', `"${process.execPath}" --input-type=module -e "${CALL_PROVIDERS.replaceAll('"', '\\"')}"`]);
-  assert.equal(out.stdout.trim(), 'blocked,blocked', out.stderr);
-});
 test('Node guard: a Node app cannot reach Stripe or Paystack', (t) => {
   const out = runIn(nodeIsolation(tmp(t)), process.execPath, ['--input-type=module', '-e', CALL_PROVIDERS]);
   assert.equal(out.stdout.trim(), 'blocked,blocked', out.stderr);
@@ -125,6 +101,33 @@ test('refuses when the block does not hold', async () => {
   assert.equal((await canary(none)).blocked, false);
   await assert.rejects(requireBlock(none), /Refused/);
 });
+// What Linux would say, without needing a Linux machine: each command's result is made up here.
+const linux = ({ unshare = {}, ip = {}, network = {}, files = {} }) => whyNoBlock({ platform: 'linux', read: (file) => files[file] ?? '',
+  run: (command, args) => ({ status: 0, stderr: '', ...(command === 'ip' ? ip : args.includes('sh') ? network : unshare) }) });
+const missing = { error: { code: 'ENOENT' }, status: null };
+const denied = { status: 1, stderr: 'RTNETLINK answers: Operation not permitted' };
+const RESTRICTED = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns';
+test('Linux: names the command that is really missing and how to install it', () => {
+  assert.match(linux({ ip: missing, network: denied }), /the ip command is missing.*sudo apt install iproute2/s);
+  assert.doesNotMatch(linux({ ip: missing, network: denied }), /unshare/);
+  assert.match(linux({ unshare: missing }), /the unshare command is missing.*sudo apt install util-linux/s);
+});
+test('Linux: explains the AppArmor limit, and never says to turn a protection off', () => {
+  const text = linux({ network: denied, files: { [RESTRICTED]: '1\n', '/proc/self/attr/current': 'unconfined\n' } });
+  assert.match(text, /AppArmor/);
+  assert.match(text, /https:\/\/documentation\.ubuntu\.com/);
+  assert.doesNotMatch(text, /sysctl|echo 0|userns\s*=\s*0|--no-sandbox|disable/i);
+});
+test('Linux: does not blame AppArmor when it is not the cause', () => {
+  for (const files of [{}, { [RESTRICTED]: '0\n' }, { [RESTRICTED]: '1\n', '/proc/self/attr/current': 'docker-default (enforce)\n' }]) {
+    const text = linux({ network: denied, files });
+    assert.doesNotMatch(text, /AppArmor/);
+    assert.match(text, /Operation not permitted/);
+  }
+});
+test('Linux: "confine" is refused for what it is, not blamed on the network', () => {
+  assert.match(whyNoBlock({ platform: 'linux', confine: '/x' }), /confine.*macOS/s);
+});
 test('refuses on Windows, where there is no network block, even for a Node app', async () => {
   assert.equal(await systemIsolation({ platform: 'win32' }), null);
   await assert.rejects(requireBlock(null), /Refused: .*network/);
@@ -148,7 +151,7 @@ function markedMap(dir, change = () => {}) {
   fs.cpSync(path.join(root, 'demo/leaky-shop'), path.join(dir, 'shop'), { recursive: true });
   map.dir = './shop';
   map.app.setup = [['sh', '-c', 'echo ran >> ../started.txt']]; // leaves a mark if anything runs
-  map.app.env.EXTRA = 'sk_test_do_not_print';
+  map.app.env.EXTRA = testKey('do_not_print');
   change(map);
   fs.writeFileSync(path.join(dir, 'map.json'), JSON.stringify(map));
 }
@@ -173,22 +176,6 @@ test('a made-up code, or the code of a plan that has since changed, starts nothi
   markedMap(dir);
   assert.equal(runner(dir, ['map.json', '--only', '8', '--confirm', code]).status, 1);
   assert.ok(fs.existsSync(path.join(dir, 'started.txt')));
-});
-
-// ---- code the user did not write
-test('confine: the app sees its own folder, not the rest of your files', { skip: noSystem || (process.platform !== 'darwin' && 'macOS only') }, async (t) => {
-  const dir = tmp(t), other = tmp(t), work = tmp(t);
-  fs.writeFileSync(path.join(other, 'private.txt'), 'private');
-  fs.writeFileSync(path.join(dir, 'own.txt'), 'own');
-  const box = await systemIsolation({ confine: dir, workdir: work });
-  const sh = (script) => { const [cmd, ...args] = box.wrap(['sh', '-c', script]); return spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', env: childEnv(process.env) }); };
-  assert.equal(sh('cat own.txt && echo x > new.txt').status, 0);
-  assert.equal(sh(`echo x > "${work}/new.txt"`).status, 0);
-  for (const bad of [`cat "${other}/private.txt"`, `ls "${other}"`, `echo x > "${other}/new.txt"`, `ls "${os.homedir()}"`, `ls "${root}"`, `echo x > "${path.dirname(os.homedir())}/Shared/bmp-test.txt"`]) {
-    assert.notEqual(sh(bad).status, 0, bad);
-  }
-  const [cmd, ...args] = box.wrap([process.execPath, '-e', 'console.log("node works")']);
-  assert.match(spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', env: childEnv(process.env, guardEnv(work)) }).stdout, /node works/);
 });
 
 // ---- database
@@ -224,20 +211,24 @@ test('SQLite: copies without opening the original, and quotes values', { skip: !
   assert.equal(db.originalChanged(), false);
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('it')).sort(), before);
 });
-test('system block: the app cannot write to the original database', { skip: noSystem || (process.platform !== 'darwin' && 'macOS only') }, async (t) => {
-  const dir = tmp(t), source = path.join(dir, 'shop.json');
-  fs.writeFileSync(source, '{}');
-  const guarded = await systemIsolation({ protect: [source] });
-  const out = runIn(guarded, 'sh', ['-c', `echo changed > "${source}"`]);
-  assert.notEqual(out.status, 0);
-  assert.equal(fs.readFileSync(source, 'utf8'), '{}');
-});
 test('Postgres: refuses a server that is not local', async (t) => {
-  await assert.rejects(openDatabase({ type: 'postgres', source: 'postgres://u:hunter2@db.example.com/shop' }, tmp(t)), (err) => {
+  await assert.rejects(openDatabase({ type: 'postgres', source: `postgres://u:${'hunter' + '2'}@db.example.com/shop` }, tmp(t)), (err) => {
     assert.match(err.message, /Refused/);
     assert.ok(!err.message.includes('hunter2'));
     return true;
   });
+});
+test('Postgres: a .test name that points at another machine is refused', async () => {
+  const lookup = (address) => async () => [{ address }];
+  await assert.rejects(checkPostgres('postgres://u@db.test/shop', lookup('203.0.113.9')), /Refused: .*another machine/);
+  assert.deepEqual((await checkPostgres('postgres://u@db.test/shop', lookup('127.0.0.1'))).hosts, ['127.0.0.1']);
+});
+test('Postgres: the address that passed is the only one used', async () => {
+  const { url, hosts, port } = await checkPostgres('postgres://u:p@localhost/shop?host=db.example.com&hostaddr=203.0.113.9');
+  assert.equal(url.href, 'postgres://u:p@localhost:5432/shop');
+  assert.deepEqual([hosts, port], [['127.0.0.1', '::1'], 5432]);
+  assert.deepEqual((await checkPostgres('postgres://u@[::1]:6000/shop')).hosts, ['::1']);
+  for (const bad of ['postgres:///shop', 'postgres://a,b/shop', 'postgres://%2Ftmp/shop', 'mysql://localhost/shop', 'nonsense']) await assert.rejects(checkPostgres(bad), /Refused/, bad);
 });
 test('says which database tool is missing instead of guessing', async (t) => {
   const dir = tmp(t), old = process.env.PATH;

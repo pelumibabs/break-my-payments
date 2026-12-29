@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Refusal, isLocalName } from './gate.mjs';
+import { Refusal, checkPostgres } from './gate.mjs';
 
 export class MissingTool extends Error {}
 
@@ -73,14 +73,13 @@ function readJson(file, { from, where = {}, select, count }, vars) {
   return count ? [found.length] : found.map((row) => row[select]);
 }
 
-function openPostgres({ source }) {
-  let url;
-  try { url = new URL(source); } catch { throw new Refusal('the Postgres address is not a valid postgres:// address.'); }
-  // The query can carry another host, so it is dropped along with everything else in it.
-  url.search = '';
-  if (!isLocalName(url.hostname)) throw new Refusal('the Postgres server is not on this machine.');
+// Settings in your shell that would send psql to another server than the one that was checked.
+const { PGHOSTADDR, PGSERVICE, ...pgEnv } = process.env;
+
+async function openPostgres({ source }) {
+  const { url } = await checkPostgres(source);
   const at = (name) => Object.assign(new URL(url), { pathname: `/${name}` }).href;
-  const psql = (address, sql, options) => run('psql', ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', address, ...(sql ? ['-c', sql] : [])], options);
+  const psql = (address, sql, options) => run('psql', ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', address, ...(sql ? ['-c', sql] : [])], { env: pgEnv, ...options });
   run('psql', ['--version']);
   run('pg_dump', ['--version']);
   const mine = [];
@@ -91,7 +90,7 @@ function openPostgres({ source }) {
     return name;
   };
   const base = create();
-  psql(at(base), null, { input: run('pg_dump', ['--no-owner', '--no-privileges', '-d', url.href]) });
+  psql(at(base), null, { input: run('pg_dump', ['--no-owner', '--no-privileges', '-d', url.href], { env: pgEnv }) });
   return {
     base: { location: at(base) },
     originalChanged: () => false, // The app is never given this address.

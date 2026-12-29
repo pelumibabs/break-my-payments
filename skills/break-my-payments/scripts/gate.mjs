@@ -1,6 +1,7 @@
 // The safety gate. Everything here either allows the run or throws a Refusal.
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export class Refusal extends Error {
@@ -77,4 +78,24 @@ export function checkDatabaseHandover(map) {
   if (!JSON.stringify([map.app.env ?? {}, map.app.start]).includes('{{db}}')) {
     throw new Refusal('the app is not told to use the database copy. Put {{db}} in app.env or app.start.');
   }
+}
+
+// ---- 5. A Postgres server must be on this machine too. Gives back the one address that may be used.
+export const userName = () => { try { return os.userInfo().username; } catch { return process.env.USER ?? ''; } };
+export async function checkPostgres(source, lookup = (host) => dns.lookup(host, { all: true })) {
+  let url;
+  try { url = new URL(source); } catch { throw new Refusal('the Postgres address is not a valid postgres:// address.'); }
+  if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Refusal('the Postgres address is not a valid postgres:// address.');
+  if (!isLocalName(url.hostname)) throw new Refusal('the Postgres server is not on this machine.');
+  // The query can carry another host, so it is dropped along with everything else in it.
+  url.search = '';
+  url.port ||= '5432';
+  url.username ||= process.env.PGUSER || userName();
+  let hosts = { localhost: ['127.0.0.1', '::1'], '127.0.0.1': ['127.0.0.1'], '[::1]': ['::1'] }[url.hostname.toLowerCase()];
+  if (!hosts) {
+    const found = await lookup(url.hostname).catch(() => []);
+    await checkResolvesLocally(`http://${url.hostname}`, async () => found);
+    hosts = [...new Set(found.map((f) => f.address))];
+  }
+  return { url, hosts, port: Number(url.port) };
 }

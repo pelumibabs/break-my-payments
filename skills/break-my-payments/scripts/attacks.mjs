@@ -35,7 +35,7 @@ export async function safetyGate(map, workdir) {
   checkKeys({ env: process.env, dir: map.dir });
   checkDatabaseHandover(map);
   const protect = map.database.type !== 'postgres' && map.database.source ? [map.database.source] : [];
-  return requireBlock(await systemIsolation({ protect, confine: map.confine, workdir }));
+  return requireBlock(await systemIsolation({ protect, confine: map.confine, workdir }), map);
 }
 
 export async function runAttacks(map, { holdMs = 750, only, say = () => {} } = {}) {

@@ -21,7 +21,7 @@ if (fs.existsSync(path.join(to, 'payments.test.mjs'))) {
   process.exit(2);
 }
 fs.mkdirSync(runner, { recursive: true });
-for (const name of ['app', 'attacks', 'database', 'fake-provider', 'gate', 'isolation', 'map', 'money']) fs.copyFileSync(path.join(here, `${name}.mjs`), path.join(runner, `${name}.mjs`));
+for (const name of ['app', 'attacks', 'database', 'fake-provider', 'gate', 'isolation', 'map', 'money', 'relay']) fs.copyFileSync(path.join(here, `${name}.mjs`), path.join(runner, `${name}.mjs`));
 fs.copyFileSync(path.join(here, 'guard.cjs'), path.join(runner, 'guard.cjs'));
 
 const map = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -33,9 +33,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { runAttacks } from './runner/attacks.mjs';
+import { enterEmptyNetwork } from './runner/isolation.mjs';
 import { loadMap } from './runner/map.mjs';
 
 const map = loadMap(fileURLToPath(new URL('./payment-map.json', import.meta.url)));
+await enterEmptyNetwork(map);
 async function holds(id) {
   const { attacks: [result] } = await runAttacks(map, { only: [id] });
   assert.equal(result.status, 'ok', result.happened ?? result.reason);

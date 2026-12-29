@@ -6,7 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { runAttacks } from '../skills/break-my-payments/scripts/attacks.mjs';
 import { loadMap } from '../skills/break-my-payments/scripts/map.mjs';
+import { enterEmptyNetwork } from '../skills/break-my-payments/scripts/isolation.mjs';
 import { attack, brief, demo, root } from './helpers/attack.mjs';
+
+await enterEmptyNetwork(); // the attacks only run behind the block
 
 test('a Python app with SQLite, cookies and forms: finds its two bugs and says what it could not test',
   { skip: ['python3', 'sqlite3'].some((c) => spawnSync(c, ['--version']).status !== 0) && 'needs python3 and sqlite3' }, async () => {
