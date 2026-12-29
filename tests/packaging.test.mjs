@@ -49,6 +49,13 @@ test('the README gives the real install commands', () => {
     'npx skills add pelumibabs/break-my-payments',
   ]) assert.ok(lines.includes(line), line);
 });
+test('the messages the README explains are the ones the tool prints', () => {
+  const section = fs.readFileSync(path.join(root, 'README.md'), 'utf8').split('## If something goes wrong\n')[1]?.split('\n## ')[0] ?? '';
+  const quoted = [...section.matchAll(/^\| "([^"]+)"/gm)].map((m) => m[1]);
+  assert.equal(quoted.length, 5);
+  const scripts = fs.readdirSync(path.join(skill, 'scripts')).map((f) => fs.readFileSync(path.join(skill, 'scripts', f), 'utf8')).join('\n').replaceAll("\\'", "'");
+  for (const message of quoted) assert.ok(scripts.includes(message), message);
+});
 test('the README picture shows the hand-worked total', () => {
   assert.match(fs.readFileSync(path.join(root, 'docs/leaky-shop.svg'), 'utf8'), /419\.02 USD wrong/);
   assert.match(fs.readFileSync(path.join(root, 'docs/leaky-shop.svg'), 'utf8'), /50\.00 NGN/);

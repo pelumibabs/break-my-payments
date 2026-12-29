@@ -82,6 +82,32 @@ It refuses to run if any of these fail, and each refusal has a test:
 
 On macOS your app can still reach other things on your machine, such as Redis. On Linux the only thing it can reach over the network is your local Postgres server, if it uses one. [How it works in full](skills/break-my-payments/references/safety.md).
 
+## If something goes wrong
+
+A refusal means nothing was attacked. These are the usual ones:
+
+| It says | What to do |
+|---|---|
+| "nothing on this machine can block the app's network access" | Read the reason below the message. On Linux it is usually a missing `ip` (`sudo apt install iproute2`) or [Ubuntu's AppArmor limit](skills/break-my-payments/references/safety.md#on-linux). Leave that protection on. Windows is not supported. |
+| "live payment keys found" | It names the setting, or the file and line, but never shows the key. Move the key out of the project folder or unset it in your terminal, then run again. Use test keys for local work. |
+| "the app is not told to use the database copy" | Your app needs a setting for its database, such as `DATABASE_URL`. If it has one, ask the agent to put `{{db}}` there in the map. If the address is written in the code, move it to a setting first. |
+| "an ordinary purchase did not work" | Attacks would prove nothing, so all eight are "not tested". The rest of the message says which request failed. Usually the map has a wrong route or field, or the app needs a product or a login first. Ask the agent to correct the map and show you the new plan. |
+| "the app never reached the local provider" | The app is not using the fake provider's address. [How to point it there](skills/break-my-payments/references/safety.md#if-the-app-has-no-setting-for-the-providers-address). |
+
+**If you stopped a run part-way**, it can leave copies behind, and sometimes the copy of your app still running. Stop that app first. Then, if you use Postgres, list the leftover databases, with your own server's address:
+
+```bash
+psql "postgres://user:password@127.0.0.1:5432/postgres" -Atc "SELECT datname FROM pg_database WHERE datname ~ '^bmp_[0-9]+_[a-z0-9]+_[0-9]+$'"
+```
+
+Check that no other run is going, then remove each one by the name it printed:
+
+```bash
+psql "postgres://user:password@127.0.0.1:5432/postgres" -c "DROP DATABASE bmp_2973_my918ug7_0"
+```
+
+Copies of SQLite and JSON files are in your system's temporary folder, in folders whose names start with `break-my-payments-`. You can delete those.
+
 ## What it cannot do yet
 
 - Databases other than SQLite, Postgres and JSON files. SQLite needs the `sqlite3` command, Postgres needs `psql` and `pg_dump`.
@@ -126,4 +152,8 @@ node demo/repeat.mjs 20   # both shops 20 times on each provider: the answer mus
 
 ## Contact
 
-Daniel Babs, [github.com/pelumibabs](https://github.com/pelumibabs). MIT licence.
+Questions and bugs: [GitHub Issues](https://github.com/pelumibabs/break-my-payments/issues). Never paste a real key there.
+
+Security problems: please report them privately, not in an issue. Use the "Report a vulnerability" button on the [Security page](https://github.com/pelumibabs/break-my-payments/security).
+
+Made by Daniel Babs, [github.com/pelumibabs](https://github.com/pelumibabs). MIT licence.
